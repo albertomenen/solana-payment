@@ -187,3 +187,36 @@ export const DEMO_COINS: CoinData[] = [
     history: { dailyVol: 0.03, drawdown: 0.3, daysSinceAth: 120 },
   },
 ];
+
+/** Plantilla de la pantalla de selección (memecoins conocidas de Solana). */
+export const ROSTER = [
+  { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" },
+  { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm" },
+  { symbol: "POPCAT", mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr" },
+  { symbol: "PENGU", mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv" },
+  { symbol: "TRUMP", mint: "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN" },
+  { symbol: "FARTCOIN", mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump" },
+  { symbol: "BOME", mint: "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82" },
+  { symbol: "MOODENG", mint: "ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY" },
+  { symbol: "PNUT", mint: "2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump" },
+  { symbol: "GIGA", mint: "63LfDmNb3MQ8mw9MtZ2To9bEA2M71kZUUGq5tiJxcqj9" },
+  { symbol: "GOAT", mint: "CzLSujWBLFsSjncfkh59rUFqvafWcY5tzedWJSuypump" },
+  { symbol: "CHILLGUY", mint: "Df6yfrKC8kZE3KNkrHERKzAetSxbrWeniQfyJY4Jpump" },
+];
+
+export interface RosterEntry {
+  mint: string;
+  symbol: string;
+  image?: string;
+}
+
+/** Símbolo y logo de varios tokens en una sola petición (para los retratos). */
+export async function fetchRoster(mints: string[]): Promise<RosterEntry[]> {
+  const res = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${mints.join(",")}`);
+  const pairs: DexPair[] = res.ok ? await res.json() : [];
+  return mints.map((mint) => {
+    const p = bestPair(pairs, mint);
+    const fallback = ROSTER.find((r) => r.mint === mint)?.symbol ?? mint.slice(0, 4);
+    return { mint, symbol: p?.baseToken.symbol ?? fallback, image: p?.info?.imageUrl };
+  });
+}

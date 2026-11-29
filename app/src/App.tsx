@@ -6,7 +6,6 @@ import { getMint } from "@solana/spl-token";
 import type React from "react";
 import { DEFAULT_MINT, PROGRAM_ID } from "./config";
 import { LANG, LOCALE, setLang, tr } from "./i18n";
-import { BattlePage } from "./battle/BattlePage";
 import { FEEDS, OnchainPrice, PRICE_WINDOW, THRESHOLD_EXPO, feedSymbol, fromHex, pushFeedAddress, readPushPrice, resolveWithPushIx, scaled, toHex } from "./pyth";
 import {
   Bet,
@@ -380,7 +379,7 @@ export function App() {
       )}
 
       <div className={`page ${dir}`} key={hash}>
-        {route === "bet" ? <BetView address={hash.slice(6)} /> : route === "new" ? <CreateBet /> : route === "battle" ? <BattlePage /> : <Home />}
+        {route === "bet" ? <BetView address={hash.slice(6)} /> : route === "new" ? <CreateBet /> : route === "battle" ? <ToBattle /> : <Home />}
       </div>
       <SuccessOverlay />
 
@@ -393,6 +392,12 @@ export function App() {
       </p>
     </div>
   );
+}
+
+/** Las batallas viven en su propia página (battle.html): los enlaces antiguos a #/battle redirigen allí. */
+function ToBattle() {
+  useEffect(() => window.location.replace(`battle.html${window.location.search}`), []);
+  return null;
 }
 
 // ================= inicio =================
@@ -433,7 +438,7 @@ function Home() {
         </a>
       </div>
 
-      <a className="promo" href="#/battle">
+      <a className="promo" href="battle.html">
         <span style={{ fontSize: "2rem" }}>⚔️</span>
         <div style={{ flex: 1 }}>
           <strong>{tr("Batallas de memecoins", "Memecoin battles")}</strong>

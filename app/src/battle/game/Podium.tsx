@@ -76,10 +76,7 @@ export function Podium({ profile, onClose }: { profile: Profile | null | undefin
               {tr(`Para entrar en el podio de fichas hacen falta ${MIN_BETS_PODIUM} apuestas. ${board.players} jugadores.`,
                   `${MIN_BETS_PODIUM} bets needed to enter the chips podium. ${board.players} players.`)}
               {" "}
-              {tr("El podio se actualiza cada pocos minutos", "The podium updates every few minutes")}
-              {board.updated && Date.parse(board.updated) > 0
-                ? ` (${tr("hace", "")} ${Math.max(1, Math.round((Date.now() - Date.parse(board.updated)) / 60_000))} min${tr("", " ago")}).`
-                : "."}
+              {tr("Se lee en directo de Solana devnet.", "Read live from Solana devnet.")}
             </p>
             <div className="tiers">
               {TIERS.map((t) => (

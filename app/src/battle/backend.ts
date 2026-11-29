@@ -7,7 +7,7 @@
 //   pocos minutos, las recalcula y publica el podio en la rama `podium-data`.
 import type { BattleEvent, Fighter } from "./engine";
 import {
-  BoardFile, BoardRow, MIN_STAKE, PlayerState, REFILL_EVERY_S, applyBet, applyRefill,
+  BoardFile, BoardRow, MIN_STAKE, PlayerState, REFILL_EVERY_S, applyBet, emptyBoard, applyRefill,
   betMemo, canRefill, newPlayer, parseMemo, rankOf, refillMemo, resolveBet, validName,
 } from "./ledger";
 import { tr } from "../i18n";
@@ -110,16 +110,61 @@ const myAddress = () => {
   }
 };
 
-let boardCache: { at: number; data: BoardFile | null } | null = null;
-async function fetchBoard(force = false): Promise<BoardFile | null> {
-  if (!force && boardCache && Date.now() - boardCache.at < 60_000) return boardCache.data;
+let boardCache: { at: number; data: BoardFile; synced: boolean } | null = null;
+let syncing: Promise<BoardFile> | null = null;
+
+const loadCachedBoard = (): BoardFile | null => {
+  try {
+    const raw = localStorage.getItem("mf-board");
+    return raw ? (JSON.parse(raw) as BoardFile) : null;
+  } catch {
+    return null;
+  }
+};
+const saveCachedBoard = (b: BoardFile) => {
+  try {
+    localStorage.setItem("mf-board", JSON.stringify(b));
+  } catch {
+    /* sin espacio: no pasa nada, se recalcula */
+  }
+};
+
+/** Podio publicado por el bot (si lo hay). */
+async function fetchPublished(): Promise<BoardFile | null> {
   try {
     const r = await fetch(`${BOARD_URL}?t=${Math.floor(Date.now() / 60_000)}`, { cache: "no-store" });
-    const data = r.ok ? ((await r.json()) as BoardFile) : null;
-    boardCache = { at: Date.now(), data };
-    return data;
+    return r.ok ? ((await r.json()) as BoardFile) : null;
   } catch {
-    return boardCache?.data ?? null;
+    return null;
+  }
+}
+
+/**
+ * Podio actual: el más avanzado entre el publicado por el bot y el guardado en
+ * este móvil, puesto al día leyendo directamente de devnet (`sync`).
+ */
+async function fetchBoard(sync = false): Promise<BoardFile | null> {
+  if (boardCache && (boardCache.synced || !sync) && Date.now() - boardCache.at < (sync ? 15_000 : 60_000)) return boardCache.data;
+  if (syncing) return syncing.catch(() => boardCache?.data ?? null);
+  const run = (async () => {
+    const [published, cached] = [await fetchPublished(), loadCachedBoard()];
+    let board = [published, cached, boardCache?.data].filter(Boolean).sort((a, b) => b!.slot - a!.slot)[0] ?? emptyBoard();
+    board = JSON.parse(JSON.stringify(board)) as BoardFile;
+    if (sync) {
+      const chain = await import("./chain");
+      await chain.syncBoard(board);
+    }
+    boardCache = { at: Date.now(), data: board, synced: sync };
+    saveCachedBoard(board);
+    return board;
+  })();
+  syncing = run;
+  try {
+    return await run;
+  } catch {
+    return boardCache?.data ?? loadCachedBoard();
+  } finally {
+    syncing = null;
   }
 }
 
@@ -190,7 +235,7 @@ async function refill(): Promise<Profile> {
 
 async function leaderboard(): Promise<Board> {
   const b = await fetchBoard(true);
-  if (!b) return { top: [], streaks: [], players: 0, updated: null };
+  if (!b) throw new Error(tr("No se pudo leer el podio de Solana. Inténtalo de nuevo.", "Couldn't read the podium from Solana. Try again."));
   return { top: b.top, streaks: b.streaks, players: Object.keys(b.players).length, updated: b.updated };
 }
 

@@ -8,6 +8,7 @@ import { Buffer } from "buffer";
 (globalThis as unknown as { Buffer: typeof Buffer }).Buffer ??= Buffer;
 import { Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { RPC_URL } from "../config";
+import type { BoardFile } from "./ledger";
 
 const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const SPONSOR = Keypair.fromSecretKey(Uint8Array.from([171,254,224,37,166,140,73,77,139,218,131,91,41,21,62,249,74,91,167,91,192,114,30,133,47,110,0,29,44,21,39,211,244,205,251,129,231,207,35,47,116,107,33,138,100,143,134,118,59,114,102,123,17,44,80,85,239,159,193,38,38,15,30,197]));
@@ -75,3 +76,9 @@ export async function sendMemo(text: string): Promise<Landed> {
 }
 
 export const sponsorBalance = () => connection.getBalance(SPONSOR.publicKey);
+
+/** Pone el podio al día leyendo directamente de devnet. */
+export async function syncBoard(board: BoardFile) {
+  const { catchUp } = await import("./ledgerRpc");
+  return catchUp(connection, SPONSOR.publicKey, board);
+}

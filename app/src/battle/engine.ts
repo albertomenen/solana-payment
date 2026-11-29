@@ -125,6 +125,22 @@ const MOVES: Record<MonType, { name: string; power: number }[]> = {
   fantasma: [{ name: tr("Susurro", "Whisper"), power: 0.95 }, { name: tr("Remontada", "Comeback"), power: 1.45 }],
 };
 
+/** Nombre del ataque (normal o especial) de cada tipo. */
+export const moveName = (type: MonType, special: boolean) => MOVES[type][special ? 1 : 0].name;
+
+/** Probabilidad (0..1) de que gane `a`, simulando muchas peleas. */
+export function winChance(a: Fighter, b: Fighter, n = 1000) {
+  let w = 0;
+  for (let i = 0; i < n; i++) {
+    const ev = simulate(a, b, hashSeed("odds", String(i)));
+    if ((ev[ev.length - 1] as { winner: number }).winner === 0) w++;
+  }
+  return w / n;
+}
+
+/** Multiplicador del premio: 5 % de margen, entre x1.05 y x8 (igual que el servidor). */
+export const payoutMult = (p: number) => Math.min(8, Math.max(1.05, Math.round((0.95 / Math.max(p, 0.01)) * 100) / 100));
+
 export type BattleEvent =
   | { kind: "attack"; by: 0 | 1; move: string; special: boolean; damage: number; crit: boolean; effective: boolean; hp: [number, number] }
   | { kind: "miss"; by: 0 | 1; move: string; special: boolean }

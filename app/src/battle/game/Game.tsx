@@ -6,8 +6,12 @@ import { BattleEvent, Fighter, MonType, TYPE_INFO, hashSeed, makeFighter, maxHp,
 import { buildPortrait, buildSprite, monsterSprite } from "../sprite";
 import { LANG, Lang, setLang, tr } from "../../i18n";
 import { audio } from "./audio";
+import { BetResult, Profile, backend, tierOf } from "../backend";
+import { Bet, Chip, fmtChips } from "./Bet";
+import { Podium } from "./Podium";
 
-type Screen = "title" | "select" | "vs" | "fight";
+type Screen = "title" | "select" | "bet" | "vs" | "fight";
+type PlacedBet = BetResult & { pick: Side; before: Profile };
 type Side = 0 | 1;
 
 interface Slot {
@@ -50,6 +54,15 @@ export function Game() {
   const [active, setActive] = useState<Side>(0);
   const [seed, setSeed] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  /** undefined = cargando; null = aún sin nombre. */
+  const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
+  const [podiumOpen, setPodiumOpen] = useState(false);
+  const [fightEvents, setFightEvents] = useState<BattleEvent[]>([]);
+  const [bet, setBet] = useState<PlacedBet | null>(null);
+
+  useEffect(() => {
+    backend.me().then(setProfile).catch(() => setProfile(null));
+  }, []);
 
   // Retratos de la plantilla: una petición para todos, luego cada logo pixelado.
   useEffect(() => {
@@ -109,16 +122,29 @@ export function Game() {
   };
 
   const ready = slots[0].status === "ready" && slots[1].status === "ready";
-  const startFight = () => {
+  const fighters = (): [Fighter, Fighter] => [slots[0].fighter!, slots[1].fighter!];
+  const toBet = () => {
+    buzz(15);
+    audio.sfx("blip");
+    setScreen("bet");
+  };
+  const go = (events: BattleEvent[], placed: PlacedBet | null) => {
     buzz([20, 40, 20]);
     audio.sfx("fight");
-    setSeed(hashSeed(slots[0].mint!, slots[1].mint!, String(Date.now())));
+    setFightEvents(events);
+    setBet(placed);
+    setSeed((x) => hashSeed(String(x), String(Date.now())));
     setScreen("vs");
+  };
+  /** Pelea sin apuesta: se simula en el móvil. */
+  const freeFight = () => {
+    const sd = hashSeed(slots[0].mint!, slots[1].mint!, String(Date.now()));
+    go(simulate(slots[0].fighter!, slots[1].fighter!, sd), null);
   };
 
   return (
     <div className={`mf screen-${screen}`}>
-      {screen === "title" && <Title roster={roster} onStart={() => {
+      {screen === "title" && <Title roster={roster} profile={profile} onPodium={() => setPodiumOpen(true)} onStart={() => {
         buzz(15);
         audio.unlock();
         audio.play("menu");
@@ -138,8 +164,20 @@ export function Game() {
           }}
           pick={pick}
           ready={ready}
-          onFight={startFight}
+          onFight={toBet}
           onSearch={() => setSearchOpen(true)}
+        />
+      )}
+      {screen === "bet" && (
+        <Bet
+          f={fighters()}
+          sprites={[slots[0].sprite!, slots[1].sprite!]}
+          profile={profile}
+          setProfile={setProfile}
+          onBet={(r) => { setProfile(r.profile); go(r.events, r); }}
+          onFree={freeFight}
+          onPodium={() => setPodiumOpen(true)}
+          onBack={() => { audio.sfx("blip"); setScreen("select"); }}
         />
       )}
       {screen === "vs" && <Versus slots={slots} onDone={() => setScreen("fight")} />}
@@ -149,12 +187,16 @@ export function Game() {
           f={[slots[0].fighter!, slots[1].fighter!]}
           sprites={[slots[0].sprite!, slots[1].sprite!]}
           seed={seed}
-          onRematch={() => { setSeed(hashSeed(String(seed), String(Date.now()))); setScreen("vs"); }}
+          events={fightEvents}
+          bet={bet}
+          onPodium={() => setPodiumOpen(true)}
+          onRematch={() => { audio.play("menu"); setScreen("bet"); }}
           onSelect={() => { setSlots([EMPTY, EMPTY]); setActive(0); setScreen("select"); audio.play("menu"); }}
         />
       )}
       <MuteButton />
       {(screen === "title" || screen === "select") && <LangSwitch onChange={changeLang} />}
+      {podiumOpen && <Podium profile={profile} onClose={() => setPodiumOpen(false)} />}
       {searchOpen && (
         <SearchSheet
           side={active}
@@ -168,7 +210,9 @@ export function Game() {
 
 // ================= título =================
 
-function Title({ roster, onStart }: { roster: { portrait?: string; symbol: string }[]; onStart: () => void }) {
+function Title({ roster, profile, onStart, onPodium }: {
+  roster: { portrait?: string; symbol: string }[]; profile: Profile | null | undefined; onStart: () => void; onPodium: () => void;
+}) {
   const [a, b] = useMemo(() => {
     const i = Math.floor(Math.random() * roster.length);
     return [i, (i + 1 + Math.floor(Math.random() * (roster.length - 1))) % roster.length];
@@ -186,7 +230,11 @@ function Title({ roster, onStart }: { roster: { portrait?: string; symbol: strin
         <img className="px bob d2" src={roster[b].portrait} alt="" />
       </div>
       <div className="press">{tr("TOCA PARA EMPEZAR", "TAP TO START")}</div>
-      <p className="tagline">{tr("Cualquier memecoin de Solana · estadísticas reales del mercado", "Any Solana memecoin · real market stats")}</p>
+      <p className="tagline">{tr("Apuesta fichas por quién gana · sube al podio", "Bet chips on who wins · climb the podium")}</p>
+      <div className="title-row" onClick={(e) => e.stopPropagation()}>
+        {profile && <div className="title-bal">{tierOf(profile.balance).icon} <Chip />{fmtChips(profile.balance)}</div>}
+        <button className="title-podium" onClick={onPodium}>🏆 {tr("PODIO", "PODIUM")}</button>
+      </div>
     </div>
   );
 }
@@ -488,10 +536,10 @@ const CONFETTI = Array.from({ length: 36 }, (_, i) => ({
   r: (i * 47) % 360,
 }));
 
-function Fight({ f, sprites, seed, onRematch, onSelect }: {
-  f: [Fighter, Fighter]; sprites: [string, string]; seed: number; onRematch: () => void; onSelect: () => void;
+function Fight({ f, sprites, seed, events, bet, onRematch, onSelect, onPodium }: {
+  f: [Fighter, Fighter]; sprites: [string, string]; seed: number; events: BattleEvent[]; bet: PlacedBet | null;
+  onRematch: () => void; onSelect: () => void; onPodium: () => void;
 }) {
-  const events = useMemo(() => simulate(f[0], f[1], seed), [f, seed]);
   const max: [number, number] = [maxHp(f[0]), maxHp(f[1])];
   const [hp, setHp] = useState<[number, number]>(max);
   const [lag, setLag] = useState<[number, number]>(max);
@@ -662,6 +710,7 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
         <i className="lag" style={{ width: `${(100 * lag[s]) / max[s]}%` }} />
         <i className={`cur ${hp[s] / max[s] < 0.3 ? "low" : ""}`} style={{ width: `${(100 * hp[s]) / max[s]}%` }} />
       </div>
+      {bet?.pick === s && <div className="hud-bet"><Chip />{fmtChips(bet.stake)} · x{bet.mult.toFixed(2)}</div>}
     </div>
   );
 
@@ -776,13 +825,43 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
           <div className="win-label">{perfect ? tr("¡PERFECTO!", "PERFECT!") : tr("¡VICTORIA!", "VICTORY!")}</div>
           <img className="px win-sprite" src={sprites[winner]} alt="" />
           <div className="win-name">{tr(`¡${f[winner].coin.symbol} GANA!`, `${f[winner].coin.symbol} WINS!`)}</div>
+          {bet && <BetOutcome bet={bet} />}
           <div className="win-actions">
-            <button className="fight-btn" onClick={onRematch}>{tr("REVANCHA", "REMATCH")}</button>
-            <button className="ghost-btn" onClick={onSelect}>{tr("ELEGIR LUCHADORES", "CHARACTER SELECT")}</button>
+            <button className="fight-btn" onClick={onRematch}>{bet ? tr("APOSTAR OTRA VEZ", "BET AGAIN") : tr("REVANCHA", "REMATCH")}</button>
+            <div className="win-row">
+              <button className="ghost-btn" onClick={onSelect}>{tr("LUCHADORES", "FIGHTERS")}</button>
+              <button className="ghost-btn" onClick={onPodium}>🏆 {tr("PODIO", "PODIUM")}</button>
+            </div>
           </div>
-          <div className="seed">{tr("Semilla", "Seed")} #{seed}</div>
+          {!bet && <div className="seed">{tr("Semilla", "Seed")} #{seed}</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Resultado de la apuesta en la pantalla final. */
+function BetOutcome({ bet }: { bet: PlacedBet }) {
+  const won = bet.winner === bet.pick;
+  const p = bet.profile;
+  const before = tierOf(bet.before.balance);
+  const after = tierOf(p.balance);
+  const rankUp = bet.before.rank && p.rank && p.rank < bet.before.rank;
+  useEffect(() => {
+    if (won) navigator.vibrate?.([30, 40, 30, 40, 80]);
+  }, [won]);
+  return (
+    <div className={`outcome ${won ? "won" : "lost"}`}>
+      <div className="out-title">{won ? tr("¡APUESTA GANADA!", "BET WON!") : tr("APUESTA PERDIDA", "BET LOST")}</div>
+      <div className="out-amount">{won ? `+${fmtChips(bet.payout - bet.stake)}` : `-${fmtChips(bet.stake)}`} <Chip /></div>
+      <div className="out-meta">
+        <span><Chip />{fmtChips(p.balance)}</span>
+        {p.streak >= 2 && <span className="hot">🔥 {tr(`racha de ${p.streak}`, `${p.streak} in a row`)}</span>}
+        {p.rank && <span>#{p.rank}{rankUp ? " ▲" : ""}</span>}
+      </div>
+      {after.index > before.index && <div className="out-tier up">{tr("¡SUBES A", "PROMOTED TO")} {after.icon} {after.name.toUpperCase()}!</div>}
+      {after.index < before.index && <div className="out-tier down">{tr("Bajas a", "Down to")} {after.icon} {after.name}</div>}
+      {p.streak > 0 && p.streak === p.best_streak && p.streak >= 3 && <div className="out-tier up">{tr("¡NUEVO RÉCORD DE RACHA!", "NEW STREAK RECORD!")}</div>}
     </div>
   );
 }

@@ -428,3 +428,121 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .lang-menu button b { margin-left: auto; color: var(--gold); }
 .lang-menu button.on { background: rgba(255,210,63,.12); }
 .lang-menu button:active { background: rgba(255,255,255,.12); }
+
+/* ---------- fichas, apuestas y podio ---------- */
+.chip-ico { display: inline-block; margin-right: 4px; font-size: .95em; transform: translateY(-1px); }
+
+.title-row { display: flex; gap: 10px; align-items: center; }
+.title-bal { font-weight: 800; padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.4); border: 2px solid rgba(255,255,255,.25); }
+.title-podium { font-family: "Press Start 2P"; font-size: 10px; padding: 12px 14px; border-radius: 10px; background: linear-gradient(180deg, #fff6a8, var(--gold) 50%, #ff9a1f); color: var(--ink); border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); }
+.title-podium:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+
+.bet { padding: 14px 12px 150px; min-height: 100dvh; background: radial-gradient(120% 60% at 50% 0%, #3a2a0a, var(--ink) 70%); }
+.bet .sel-title { margin-top: 10px; }
+.back-btn { position: fixed; top: 10px; left: max(10px, calc(50% - 230px)); z-index: 60; width: 38px; height: 38px; border-radius: 10px; background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.3); font-size: 26px; line-height: 1; color: #fff; }
+.bet-loading { display: flex; justify-content: center; padding: 40px; }
+
+.pstrip { background: var(--panel); border: 3px solid var(--tier); border-radius: 14px; padding: 10px 12px; box-shadow: 0 0 22px color-mix(in srgb, var(--tier) 30%, transparent); }
+.pstrip-row { display: flex; align-items: center; gap: 10px; }
+.pstrip-tier { font-size: 28px; }
+.pstrip-main { flex: 1; min-width: 0; }
+.pstrip-name { font-weight: 800; display: flex; gap: 8px; align-items: baseline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pstrip-name em { font-style: normal; font-family: "Press Start 2P"; font-size: 9px; color: var(--gold); }
+.pstrip-bal { font-family: "Press Start 2P"; font-size: 15px; color: var(--gold); margin-top: 4px; }
+.pstrip-streak { font-family: "Press Start 2P"; font-size: 12px; color: #ff9f1c; animation: bob .5s ease-in-out infinite alternate; }
+.podium-btn { width: 44px; height: 44px; border-radius: 12px; font-size: 22px; background: rgba(255,216,77,.12); border: 2px solid var(--gold); }
+.tier-bar { position: relative; margin-top: 10px; height: 18px; border-radius: 9px; background: #0e0b1c; overflow: hidden; border: 2px solid #000; }
+.tier-bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, color-mix(in srgb, var(--tier) 60%, #000), var(--tier)); transition: width .6s; }
+.tier-bar span { position: relative; display: block; text-align: center; font-size: 10px; font-weight: 800; line-height: 14px; text-shadow: 0 1px 2px #000; }
+
+.name-form { display: flex; flex-direction: column; gap: 12px; align-items: center; text-align: center; background: var(--panel); border: 3px solid var(--gold); border-radius: 14px; padding: 18px 14px; margin-top: 10px; }
+.name-gift { font-family: "Press Start 2P"; font-size: 22px; color: var(--gold); animation: winPop .6s cubic-bezier(.2,1.6,.4,1) both; }
+.name-form p { color: #e9e5ff; font-weight: 600; line-height: 1.4; }
+.name-form input { width: 100%; padding: 14px; border-radius: 10px; border: 2px solid var(--line); background: var(--ink); color: #fff; font-family: inherit; font-size: 18px; font-weight: 700; text-align: center; outline: 0; }
+.name-form input:focus { border-color: var(--gold); }
+.name-form small { color: var(--muted); }
+
+.bet-q { font-family: "Press Start 2P"; font-size: 11px; text-align: center; margin: 18px 0 10px; }
+.bet-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bet-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 8px; border-radius: 14px; border: 3px solid var(--line); background: var(--panel); color: #fff; transition: transform .15s, border-color .15s, opacity .2s, box-shadow .2s; }
+.bet-card img { width: 84px; height: 84px; }
+.bet-card b { font-family: "Press Start 2P"; font-size: 11px; font-weight: 400; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.bet-type { font-size: 11px; color: var(--muted); font-weight: 600; }
+.bet-odds { font-size: 12px; font-weight: 800; color: #e9e5ff; }
+.bet-mult { font-family: "Press Start 2P"; font-size: 18px; color: var(--gold); -webkit-text-stroke: 1px #000; paint-order: stroke fill; }
+.bet-tag { position: absolute; top: -10px; left: 50%; translate: -50% 0; font-family: "Press Start 2P"; font-size: 7px; padding: 4px 6px; border-radius: 5px; background: #ff9be8; color: var(--ink); border: 2px solid var(--ink); white-space: nowrap; }
+.bet-check { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%; background: var(--gold); color: var(--ink); font-weight: 900; display: grid; place-items: center; animation: winPop .3s cubic-bezier(.2,1.8,.4,1); }
+.bet-card.p1.on { border-color: var(--p1); background: linear-gradient(180deg, rgba(255,77,90,.3), var(--panel)); box-shadow: 0 0 24px rgba(255,77,90,.5); transform: scale(1.03); }
+.bet-card.p2.on { border-color: var(--p2); background: linear-gradient(180deg, rgba(58,160,255,.3), var(--panel)); box-shadow: 0 0 24px rgba(58,160,255,.5); transform: scale(1.03); }
+.bet-card.off { opacity: .5; transform: scale(.97); }
+.bet-card.on img { animation: bob .45s ease-in-out infinite alternate; }
+
+.stake { margin-top: 16px; background: var(--panel); border: 3px solid var(--line); border-radius: 14px; padding: 12px; }
+.stake-label { font-size: 12px; font-weight: 800; color: var(--muted); text-align: center; }
+.stake-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.stake-row button { width: 48px; height: 48px; border-radius: 12px; font-size: 26px; font-weight: 900; background: #241f40; border: 2px solid var(--line); color: #fff; }
+.stake-row button:active { transform: scale(.92); }
+.stake-val { flex: 1; text-align: center; font-family: "Press Start 2P"; font-size: 22px; color: var(--gold); }
+.stake input[type="range"] { width: 100%; accent-color: var(--gold); }
+.stake-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.stake-presets button { padding: 10px 0; border-radius: 9px; font-family: "Press Start 2P"; font-size: 9px; background: #241f40; border: 2px solid var(--line); color: #fff; }
+.stake-presets .allin { background: linear-gradient(180deg, #ff6b6b, #c2142e); border-color: #000; }
+.stake-win { text-align: center; margin-top: 12px; font-weight: 700; color: #e9e5ff; }
+.stake-win b { font-family: "Press Start 2P"; font-size: 14px; color: #7cf29b; font-weight: 400; }
+.refill { margin-top: 16px; text-align: center; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 3px solid #ff6b6b; border-radius: 14px; padding: 14px; }
+.refill p { font-weight: 800; }
+.refill small { color: var(--muted); }
+.bet-err { color: #ff8a8a; font-weight: 700; text-align: center; margin-top: 10px; }
+.bet-note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 12px; }
+.bet-cta { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.bet-cta .fight-btn { width: 100%; }
+.link-btn { pointer-events: auto; background: none; border: 0; color: var(--muted); font-weight: 700; text-decoration: underline; padding: 6px; }
+
+.hud-bet { margin-top: 5px; display: inline-block; font-family: "Press Start 2P"; font-size: 8px; padding: 4px 6px; border-radius: 5px; background: var(--gold); color: var(--ink); border: 2px solid #000; animation: blink 1.2s steps(2) 3; }
+.hud-side.s1 .hud-bet { float: right; }
+
+.outcome { width: 100%; max-width: 340px; text-align: center; padding: 12px; border-radius: 14px; border: 3px solid; background: rgba(11,9,20,.85); animation: slamIn .5s .5s cubic-bezier(.2,1.8,.4,1) both; }
+.outcome.won { border-color: #7cf29b; box-shadow: 0 0 30px rgba(124,242,155,.45); }
+.outcome.lost { border-color: #ff6b6b; }
+.out-title { font-family: "Press Start 2P"; font-size: 11px; }
+.out-amount { font-family: "Press Start 2P"; font-size: 26px; margin: 8px 0; }
+.won .out-amount { color: #7cf29b; } .lost .out-amount { color: #ff6b6b; }
+.out-meta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; font-weight: 800; }
+.out-meta .hot { color: #ff9f1c; }
+.out-tier { margin-top: 8px; font-family: "Press Start 2P"; font-size: 10px; line-height: 1.5; }
+.out-tier.up { color: var(--gold); animation: blink .6s steps(2) 4; }
+.out-tier.down { color: var(--muted); }
+.win-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.winner { gap: 12px; }
+.winner .win-sprite { width: 150px; height: 150px; }
+
+.podium-sheet { border-top-color: var(--gold); max-height: 88dvh; position: relative; }
+.sheet-x { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 8px; background: #241f40; border: 0; color: #fff; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: #0e0b1c; padding: 4px; border-radius: 10px; }
+.tabs button { padding: 10px; border-radius: 8px; background: none; border: 0; color: var(--muted); font-weight: 800; }
+.tabs button.on { background: #2a2450; color: #fff; }
+.podium { display: grid; grid-template-columns: 1fr 1.1fr 1fr; align-items: end; gap: 6px; margin-top: 14px; }
+.step { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; min-width: 0; }
+.step-medal { font-size: 30px; animation: winPop .5s cubic-bezier(.2,1.6,.4,1) both; }
+.step-name { font-weight: 800; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-name.empty { color: var(--muted); }
+.step-val { font-size: 12px; font-weight: 800; color: var(--gold); }
+.step-block { width: 100%; border-radius: 8px 8px 0 0; border: 3px solid #000; display: flex; justify-content: center; padding-top: 8px; font-family: "Press Start 2P"; font-size: 18px; color: rgba(0,0,0,.45); transform-origin: bottom; animation: rise-step .6s cubic-bezier(.2,1.3,.4,1) both; }
+@keyframes rise-step { from { transform: scaleY(0); } }
+.step.s1 .step-block { height: 110px; background: linear-gradient(180deg, #fff6a8, var(--gold) 40%, #c98a00); animation-delay: .25s; }
+.step.s2 .step-block { height: 80px; background: linear-gradient(180deg, #fff, #cfd8e3 40%, #7d8a99); animation-delay: .1s; }
+.step.s3 .step-block { height: 58px; background: linear-gradient(180deg, #ffd2a8, #d08a4e 40%, #8a4e1e); animation-delay: .4s; }
+.step.s1 .step-medal { animation-delay: .7s; } .step.s2 .step-medal { animation-delay: .55s; } .step.s3 .step-medal { animation-delay: .85s; }
+.step.me .step-name { color: var(--gold); }
+.board { list-style: none; margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.board li { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 9px 10px; border-radius: 9px; background: #1d1838; font-weight: 700; animation: fade .3s both; }
+.board li.me { outline: 2px solid var(--gold); }
+.board .pos { font-family: "Press Start 2P"; font-size: 10px; color: var(--muted); }
+.board .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board .val { color: var(--gold); }
+.board-empty, .board-note { color: var(--muted); text-align: center; font-size: 13px; margin-top: 8px; }
+.board-me { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(255,216,77,.1); border: 2px solid var(--gold); font-weight: 700; font-size: 13px; }
+.tiers { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: center; margin-top: 6px; font-weight: 800; font-size: 12px; }
+.tiers small { color: var(--muted); font-weight: 600; }
+.screen-bet .mute { top: 10px; }
+.mf:has(.winner) .mute { display: none; }

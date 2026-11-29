@@ -9,6 +9,10 @@ import "@solana/wallet-adapter-react-ui/styles.css";
 import "./styles.css";
 import { App } from "./App";
 import { RPC_URL } from "./config";
+import { LANG, tr } from "./i18n";
+
+document.documentElement.lang = LANG;
+document.title = tr("Apuestas entre amigos", "Bet with friends");
 
 // Phantom (y cualquier wallet compatible con Wallet Standard) se detecta sola.
 ReactDOM.createRoot(document.getElementById("root")!).render(

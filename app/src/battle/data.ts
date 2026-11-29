@@ -1,6 +1,8 @@
 // Datos de mercado de memecoins de Solana (APIs públicas de DexScreener y
 // GeckoTerminal), con datos de ejemplo por si fallan.
 
+import { tr } from "../i18n";
+
 export interface CoinData {
   mint: string;
   symbol: string;
@@ -95,9 +97,9 @@ async function history(pool: string): Promise<CoinData["history"]> {
 
 export async function fetchCoin(mint: string): Promise<CoinData> {
   const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${mint}`);
-  if (!res.ok) throw new Error(`DexScreener respondió ${res.status}`);
+  if (!res.ok) throw new Error(tr(`DexScreener respondió ${res.status}`, `DexScreener returned ${res.status}`));
   const pair = bestPair((await res.json()).pairs ?? [], mint);
-  if (!pair) throw new Error("No hay mercado en Solana para ese token");
+  if (!pair) throw new Error(tr("No hay mercado en Solana para ese token", "No Solana market for that token"));
   const coin = fromPair(pair);
   coin.history = await history(pair.pairAddress).catch(() => undefined);
   return coin;

@@ -66,6 +66,30 @@ export const PROGRAM_ERRORS = [
   "Condición de precio inválida",
 ];
 
+/** Los mismos mensajes, en inglés. */
+export const PROGRAM_ERRORS_EN = [
+  "The amount must be greater than zero",
+  "The description is too long",
+  "Invalid deadlines",
+  "The bet isn't in the required state",
+  "The time to accept this bet is over",
+  "This bet is reserved for another wallet",
+  "You can't accept your own bet",
+  "Only the participants can vote on the result",
+  "The time to resolve this bet is over",
+  "The time to resolve this bet hasn't ended yet",
+  "This bet has no arbiter, or it isn't you",
+  "The arbiter can't be one of the participants",
+  "Wrong token account",
+  "Arithmetic overflow",
+  "This bet is resolved by the oracle, not by votes",
+  "This bet has no price condition",
+  "The price isn't from the agreed time",
+  "The price isn't for the agreed asset",
+  "The Pyth price isn't fully verified",
+  "Invalid price condition",
+];
+
 /** Condición de precio que resuelve el oráculo de Pyth. */
 export interface PriceCondition {
   feedId: Uint8Array; // 32 bytes

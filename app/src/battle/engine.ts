@@ -1,14 +1,15 @@
 // Motor de batalla de memecoins: estadísticas a partir de datos de mercado y
 // combate por turnos determinista (misma semilla => misma batalla).
 import type { CoinData } from "./data";
+import { tr } from "../i18n";
 
 export type MonType = "pump" | "ballena" | "diamante" | "fantasma";
 
 export const TYPE_INFO: Record<MonType, { label: string; emoji: string; beats: MonType }> = {
   pump: { label: "Pump", emoji: "🔥", beats: "ballena" },
-  ballena: { label: "Ballena", emoji: "🐋", beats: "diamante" },
-  diamante: { label: "Diamante", emoji: "💎", beats: "fantasma" },
-  fantasma: { label: "Fantasma", emoji: "👻", beats: "pump" },
+  ballena: { label: tr("Ballena", "Whale"), emoji: "🐋", beats: "diamante" },
+  diamante: { label: tr("Diamante", "Diamond"), emoji: "💎", beats: "fantasma" },
+  fantasma: { label: tr("Fantasma", "Ghost"), emoji: "👻", beats: "pump" },
 };
 
 export interface Stats {
@@ -110,10 +111,10 @@ export function hashSeed(...parts: string[]) {
 }
 
 const MOVES: Record<MonType, { name: string; power: number }[]> = {
-  pump: [{ name: "Vela verde", power: 1 }, { name: "To the moon", power: 1.35 }],
-  ballena: [{ name: "Coletazo", power: 1 }, { name: "Tsunami de liquidez", power: 1.3 }],
-  diamante: [{ name: "Manos de diamante", power: 0.9 }, { name: "Brillo cortante", power: 1.25 }],
-  fantasma: [{ name: "Susurro", power: 0.95 }, { name: "Remontada", power: 1.45 }],
+  pump: [{ name: tr("Vela verde", "Green candle"), power: 1 }, { name: "To the moon", power: 1.35 }],
+  ballena: [{ name: tr("Coletazo", "Tail slap"), power: 1 }, { name: tr("Tsunami de liquidez", "Liquidity tsunami"), power: 1.3 }],
+  diamante: [{ name: tr("Manos de diamante", "Diamond hands"), power: 0.9 }, { name: tr("Brillo cortante", "Razor shine"), power: 1.25 }],
+  fantasma: [{ name: tr("Susurro", "Whisper"), power: 0.95 }, { name: tr("Remontada", "Comeback"), power: 1.45 }],
 };
 
 export type BattleEvent =

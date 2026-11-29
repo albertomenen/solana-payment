@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { CoinData, DEMO_COINS, PRESETS, fetchCoin, searchCoins } from "./data";
 import { BattleEvent, Fighter, TYPE_INFO, hashSeed, makeFighter, maxHp, simulate } from "./engine";
 import { SpriteStyle, buildSprite, monsterSprite } from "./sprite";
+import { tr } from "../i18n";
 
 const StyleCtx = createContext<SpriteStyle>("logo");
 
@@ -68,7 +69,7 @@ function Picker({ onPick, demo }: { onPick: (c: CoinData) => void; demo: boolean
     try {
       onPick(await fetchCoin(mint));
     } catch (e) {
-      setError(`No se pudieron cargar los datos (${(e as Error).message}). Prueba el modo demo.`);
+      setError(tr(`No se pudieron cargar los datos (${(e as Error).message}). Prueba el modo demo.`, `Couldn't load the data (${(e as Error).message}). Try demo mode.`));
     } finally {
       setLoading(null);
     }
@@ -92,7 +93,7 @@ function Picker({ onPick, demo }: { onPick: (c: CoinData) => void; demo: boolean
           </button>
         ))}
       </div>
-      <input className="input" style={{ marginTop: 10 }} value={q} placeholder="Busca una memecoin o pega su dirección"
+      <input className="input" style={{ marginTop: 10 }} value={q} placeholder={tr("Busca una memecoin o pega su dirección", "Search a memecoin or paste its address")}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && q.trim().length > 30 && pick(q.trim())} />
       {results.length > 0 && (
@@ -100,7 +101,7 @@ function Picker({ onPick, demo }: { onPick: (c: CoinData) => void; demo: boolean
           {results.map((r) => (
             <button key={r.mint} className="row-item" style={{ border: 0, textAlign: "left" }} disabled={!!loading} onClick={() => pick(r.mint)}>
               <div className="main">
-                <div className="t">{loading === r.mint ? "Cargando…" : r.symbol}</div>
+                <div className="t">{loading === r.mint ? tr("Cargando…", "Loading…") : r.symbol}</div>
                 <div className="s">{r.name}</div>
               </div>
             </button>
@@ -124,16 +125,16 @@ function FighterCard({ f, side, onClear }: { f: Fighter; side: string; onClear: 
           <div className="fc-name"><Logo f={f} />{c.symbol} <span className={`type-pill t-${f.type}`}>{t.emoji} {t.label}</span></div>
           <div className="muted" style={{ fontSize: "0.78rem" }}>
             MC {fmtUsd(c.marketCap)} · 24 h {fmtPct(c.change.h24)}
-            {f.z > 1.5 && " · ¡despierta!"}
+            {f.z > 1.5 && tr(" · ¡despierta!", " · waking up!")}
           </div>
         </div>
-        <button className="icon-btn" aria-label="Cambiar" onClick={onClear}>✕</button>
+        <button className="icon-btn" aria-label={tr("Cambiar", "Change")} onClick={onClear}>✕</button>
       </div>
-      <StatBar label="Vida" v={f.stats.hp} />
-      <StatBar label="Ataque" v={f.stats.atk} />
-      <StatBar label="Defensa" v={f.stats.def} />
-      <StatBar label="Velocidad" v={f.stats.spd} />
-      <StatBar label="Especial" v={f.stats.spc} />
+      <StatBar label={tr("Vida", "HP")} v={f.stats.hp} />
+      <StatBar label={tr("Ataque", "Attack")} v={f.stats.atk} />
+      <StatBar label={tr("Defensa", "Defense")} v={f.stats.def} />
+      <StatBar label={tr("Velocidad", "Speed")} v={f.stats.spd} />
+      <StatBar label={tr("Especial", "Special")} v={f.stats.spc} />
     </div>
   );
 }
@@ -144,13 +145,16 @@ function eventText(e: BattleEvent, f: [Fighter, Fighter]) {
   const n = (i: 0 | 1) => f[i].coin.symbol;
   switch (e.kind) {
     case "attack":
-      return `${n(e.by)} usa ${e.move}${e.crit ? ". ¡Golpe crítico!" : ""}${e.effective ? " ¡Es muy eficaz!" : ""}`;
+      return tr(
+        `${n(e.by)} usa ${e.move}${e.crit ? ". ¡Golpe crítico!" : ""}${e.effective ? " ¡Es muy eficaz!" : ""}`,
+        `${n(e.by)} uses ${e.move}${e.crit ? ". Critical hit!" : ""}${e.effective ? " It's super effective!" : ""}`,
+      );
     case "miss":
-      return `${n(e.by)} usa ${e.move}… ¡pero falla!`;
+      return tr(`${n(e.by)} usa ${e.move}… ¡pero falla!`, `${n(e.by)} uses ${e.move}… but it misses!`);
     case "revive":
-      return `¡${n(e.by)} resucita desde el olvido!`;
+      return tr(`¡${n(e.by)} resucita desde el olvido!`, `${n(e.by)} rises from oblivion!`);
     case "end":
-      return `¡${n(e.winner)} gana la batalla!`;
+      return tr(`¡${n(e.winner)} gana la batalla!`, `${n(e.winner)} wins the battle!`);
   }
 }
 
@@ -227,13 +231,13 @@ function Arena({ f, seed, onExit, onRematch }: { f: [Fighter, Fighter]; seed: nu
         {side(0)}
       </div>
       <div className="battle-log" key={step}>
-        {current ? eventText(current, f) : `¡${f[0].coin.symbol} desafía a ${f[1].coin.symbol}!`}
+        {current ? eventText(current, f) : tr(`¡${f[0].coin.symbol} desafía a ${f[1].coin.symbol}!`, `${f[0].coin.symbol} challenges ${f[1].coin.symbol}!`)}
       </div>
       {end && (
         <div className="reveal">
-          <button className="btn" onClick={onRematch}>Revancha</button>
-          <button className="btn ghost" onClick={onExit}>Cambiar luchadores</button>
-          <p className="hint center">Semilla de la batalla: {seed}. La misma semilla repite exactamente el mismo combate.</p>
+          <button className="btn" onClick={onRematch}>{tr("Revancha", "Rematch")}</button>
+          <button className="btn ghost" onClick={onExit}>{tr("Cambiar luchadores", "Change fighters")}</button>
+          <p className="hint center">{tr(`Semilla de la batalla: ${seed}. La misma semilla repite exactamente el mismo combate.`, `Battle seed: ${seed}. The same seed replays the exact same fight.`)}</p>
         </div>
       )}
     </div>
@@ -282,23 +286,23 @@ export function BattlePage() {
   return (
     <StyleCtx.Provider value={style}>
       <div className="hero" style={{ paddingTop: 10 }}>
-        <div className="big" style={{ fontSize: "1.7rem" }}>Batalla de memecoins</div>
-        <div className="sub">Las estadísticas salen del mercado: no gana la más grande, sino la que mejor se mueve para lo que suele moverse.</div>
+        <div className="big" style={{ fontSize: "1.7rem" }}>{tr("Batalla de memecoins", "Memecoin battle")}</div>
+        <div className="sub">{tr("Las estadísticas salen del mercado: no gana la más grande, sino la que mejor se mueve para lo que suele moverse.", "Stats come from the market: the biggest coin doesn't win, the one moving best for how it usually moves does.")}</div>
       </div>
 
       <div className="field">
-        <label>Aspecto de los luchadores</label>
+        <label>{tr("Aspecto de los luchadores", "Fighter style")}</label>
         <div className="segmented" data-pos={style === "logo" ? 0 : 1}>
-          <button className={style === "logo" ? "on" : ""} onClick={() => setStyle("logo")}>Logo en pixel art</button>
-          <button className={style === "monster" ? "on" : ""} onClick={() => setStyle("monster")}>Monstruo</button>
+          <button className={style === "logo" ? "on" : ""} onClick={() => setStyle("logo")}>{tr("Logo en pixel art", "Pixel-art logo")}</button>
+          <button className={style === "monster" ? "on" : ""} onClick={() => setStyle("monster")}>{tr("Monstruo", "Monster")}</button>
         </div>
       </div>
 
       {([0, 1] as const).map((i) => (
         <div className="field" key={i}>
-          <label>{i === 0 ? "Tu luchador" : "Rival"}</label>
+          <label>{i === 0 ? tr("Tu luchador", "Your fighter") : tr("Rival", "Opponent")}</label>
           {fighters[i] ? (
-            <FighterCard f={fighters[i]!} side={i === 0 ? "Tu luchador" : "Rival"} onClear={() => set(i)(null)} />
+            <FighterCard f={fighters[i]!} side={i === 0 ? tr("Tu luchador", "Your fighter") : tr("Rival", "Opponent")} onClear={() => set(i)(null)} />
           ) : (
             <Picker demo={demo} onPick={set(i)} />
           )}
@@ -308,27 +312,27 @@ export function BattlePage() {
       <div className="field">
         <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 500 }}>
           <input type="checkbox" checked={demo} onChange={(e) => { setDemo(e.target.checked); setCoins([null, null]); }} />
-          Modo demo (monedas inventadas, sin conexión)
+          {tr("Modo demo (monedas inventadas, sin conexión)", "Demo mode (made-up coins, offline)")}
         </label>
       </div>
 
       <details className="adv">
-        <summary>¿Cómo se calculan las estadísticas?</summary>
+        <summary>{tr("¿Cómo se calculan las estadísticas?", "How are stats calculated?")}</summary>
         <ul className="hint" style={{ paddingLeft: 18 }}>
-          <li><strong>Ataque:</strong> cuánto ha subido en 24 h comparado con lo que suele moverse.</li>
-          <li><strong>Defensa:</strong> estabilidad y liquidez respecto a su tamaño.</li>
-          <li><strong>Velocidad:</strong> volumen respecto a su market cap.</li>
-          <li><strong>Vida:</strong> tamaño y antigüedad.</li>
-          <li><strong>Especial:</strong> lo olvidada que está. Las 👻 Fantasma hacen más críticos cuanto peor van y pueden resucitar.</li>
-          <li>Todas tienen los mismos puntos en total; solo cambia el reparto.</li>
-          <li>Tipos: 🔥 Pump vence a 🐋 Ballena, que vence a 💎 Diamante, que vence a 👻 Fantasma, que vence a 🔥 Pump.</li>
+          <li><strong>{tr("Ataque", "Attack")}:</strong> {tr("cuánto ha subido en 24 h comparado con lo que suele moverse.", "how much it rose in 24 h compared with how much it usually moves.")}</li>
+          <li><strong>{tr("Defensa", "Defense")}:</strong> {tr("estabilidad y liquidez respecto a su tamaño.", "stability and liquidity relative to its size.")}</li>
+          <li><strong>{tr("Velocidad", "Speed")}:</strong> {tr("volumen respecto a su market cap.", "volume relative to its market cap.")}</li>
+          <li><strong>{tr("Vida", "HP")}:</strong> {tr("tamaño y antigüedad.", "size and age.")}</li>
+          <li><strong>{tr("Especial", "Special")}:</strong> {tr("lo olvidada que está. Las 👻 Fantasma hacen más críticos cuanto peor van y pueden resucitar.", "how forgotten it is. 👻 Ghosts land more crits the worse they're doing, and can revive.")}</li>
+          <li>{tr("Todas tienen los mismos puntos en total; solo cambia el reparto.", "All coins get the same total points; only the split changes.")}</li>
+          <li>{tr("Tipos: 🔥 Pump vence a 🐋 Ballena, que vence a 💎 Diamante, que vence a 👻 Fantasma, que vence a 🔥 Pump.", "Types: 🔥 Pump beats 🐋 Whale, which beats 💎 Diamond, which beats 👻 Ghost, which beats 🔥 Pump.")}</li>
         </ul>
       </details>
 
       <div className="cta-bar">
         <div className="inner">
           <button className="btn" disabled={!ready} onClick={fight}>
-            {ready ? `¡${fighters[0]!.coin.symbol} contra ${fighters[1]!.coin.symbol}!` : "Elige dos luchadores"}
+            {ready ? tr(`¡${fighters[0]!.coin.symbol} contra ${fighters[1]!.coin.symbol}!`, `${fighters[0]!.coin.symbol} vs ${fighters[1]!.coin.symbol}!`) : tr("Elige dos luchadores", "Pick two fighters")}
           </button>
         </div>
       </div>

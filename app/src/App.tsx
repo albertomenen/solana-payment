@@ -6,7 +6,7 @@ import { getMint } from "@solana/spl-token";
 import type React from "react";
 import { DEFAULT_MINT, PROGRAM_ID } from "./config";
 import { BattlePage } from "./battle/BattlePage";
-import { FEEDS, OnchainPrice, PRICE_WINDOW, THRESHOLD_EXPO, feedSymbol, fromHex, readPushPrice, resolveWithPushIx, scaled, toHex } from "./pyth";
+import { FEEDS, OnchainPrice, PRICE_WINDOW, THRESHOLD_EXPO, feedSymbol, fromHex, pushFeedAddress, readPushPrice, resolveWithPushIx, scaled, toHex } from "./pyth";
 import {
   Bet,
   BetStatus,
@@ -563,11 +563,15 @@ function CreateBet() {
   const isPrice = kind === "price";
   const threshold = Number(thresholdStr.replace(",", "."));
 
-  // Al cambiar de activo, proponer el precio actual como umbral.
-  useEffect(() => setThresholdStr(""), [feed]);
+  // Al cambiar de activo, proponer una vez el precio actual como umbral
+  // (sin volver a rellenarlo si el usuario borra el campo para escribir).
+  const prefilledFor = useRef<string | null>(null);
   useEffect(() => {
-    if (livePrice !== null && !thresholdStr) setThresholdStr(String(Math.round(livePrice.price)));
-  }, [livePrice, thresholdStr]);
+    if (livePrice !== null && livePrice.address.equals(pushFeedAddress(feed.id)) && prefilledFor.current !== feed.id) {
+      prefilledFor.current = feed.id;
+      setThresholdStr(String(Math.round(livePrice.price)));
+    }
+  }, [livePrice, feed]);
   // En apuestas de precio, aceptar siempre antes de que se mire el precio.
   useEffect(() => {
     if (isPrice && acceptS > priceAtS) setAcceptS([...ACCEPT_OPTS].reverse().find((o) => o.s <= priceAtS)!.s);

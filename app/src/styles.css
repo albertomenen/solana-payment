@@ -390,3 +390,5 @@ strong.bump { display: inline-block; }
 .cta-bar .inner { pointer-events: auto; }
 .shell { padding-bottom: 160px; }
 .coin-logo { border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--surface-2); }
+.promo svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--muted); }
+body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif, "Apple Color Emoji", "Noto Color Emoji"; }

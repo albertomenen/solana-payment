@@ -59,7 +59,6 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .press { font-size: 14px; animation: blink 1s steps(2) infinite; text-shadow: 0 3px 0 var(--ink); }
 @keyframes blink { 50% { opacity: 0; } }
 .tagline { color: #ffe9d6; font-weight: 700; text-shadow: 0 2px 0 rgba(0,0,0,.5); max-width: 300px; }
-.lang { position: absolute !important; top: 14px; left: 14px; font-family: "Press Start 2P"; font-size: 10px; padding: 8px 10px; border: 2px solid rgba(255,255,255,.4); border-radius: 8px; background: rgba(0,0,0,.25); }
 
 /* ---------- selección ---------- */
 .select { padding: 14px 12px 110px; background: radial-gradient(120% 60% at 50% 0%, #2a1a5a, var(--ink) 70%); min-height: 100dvh; }
@@ -415,3 +414,17 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .winner > .confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .confetti i { position: absolute; top: -20px; width: 8px; height: 13px; animation: confetti linear infinite; }
 @keyframes confetti { to { translate: 0 110vh; rotate: 720deg; } }
+
+/* ---------- selector de idioma ---------- */
+.lang-switch { position: fixed; top: 10px; left: max(10px, calc(50% - 230px)); z-index: 60; }
+.lang-btn { height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 10px; background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.3); font-family: "Press Start 2P"; font-size: 10px; color: #fff; }
+.lang-btn .globe { font-size: 16px; }
+.lang-btn .caret { font-size: 9px; opacity: .7; }
+.lang-menu { position: absolute; top: 46px; left: 0; min-width: 180px; padding: 8px; border-radius: 12px; background: #15112a; border: 3px solid #fff; box-shadow: 0 0 0 3px #000, 0 12px 30px rgba(0,0,0,.6); animation: menuIn .18s cubic-bezier(.2, 1.4, .4, 1); transform-origin: top left; }
+@keyframes menuIn { from { transform: scale(.85); opacity: 0; } }
+.lang-title { font-family: "Press Start 2P"; font-size: 8px; color: var(--muted); padding: 4px 6px 8px; }
+.lang-menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 8px; background: none; border: 0; color: #fff; font-weight: 800; font-size: 15px; text-align: left; }
+.lang-menu button span { font-size: 20px; }
+.lang-menu button b { margin-left: auto; color: var(--gold); }
+.lang-menu button.on { background: rgba(255,210,63,.12); }
+.lang-menu button:active { background: rgba(255,255,255,.12); }

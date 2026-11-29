@@ -4,7 +4,7 @@ import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from
 import { CoinData, ROSTER, RosterEntry, fetchCoin, fetchRoster, searchCoins } from "../data";
 import { BattleEvent, Fighter, MonType, TYPE_INFO, hashSeed, makeFighter, maxHp, simulate } from "../engine";
 import { buildPortrait, buildSprite, monsterSprite } from "../sprite";
-import { LANG, setLang, tr } from "../../i18n";
+import { LANG, Lang, setLang, tr } from "../../i18n";
 import { audio } from "./audio";
 
 type Screen = "title" | "select" | "vs" | "fight";
@@ -30,12 +30,19 @@ const isSolAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s.trim(
 /** Luchadores precargados desde el enlace (?p1=…&p2=…). */
 const params = new URLSearchParams(window.location.search);
 const PRELOAD = [params.get("p1"), params.get("p2")].map((m) => (m && isSolAddress(m) ? m.trim() : null));
+/** Tras cambiar de idioma en la selección se vuelve directamente a ella. */
+const START_SELECT = params.get("screen") === "select";
+if (START_SELECT) {
+  params.delete("screen");
+  const q = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${q ? `?${q}` : ""}${window.location.hash}`);
+}
 
 /** Vibración corta en Android (los iPhone la ignoran). */
 const buzz = (p: number | number[]) => navigator.vibrate?.(p);
 
 export function Game() {
-  const [screen, setScreen] = useState<Screen>("title");
+  const [screen, setScreen] = useState<Screen>(START_SELECT ? "select" : "title");
   const [roster, setRoster] = useState<(RosterEntry & { portrait?: string })[]>(
     ROSTER.map((r) => ({ ...r, portrait: monsterSprite(r.mint, "diamante") })),
   );
@@ -84,6 +91,23 @@ export function Game() {
     [active],
   );
 
+  // Vuelta tras cambiar de idioma: recarga los luchadores y activa el sonido al primer toque.
+  useEffect(() => {
+    if (!START_SELECT) return;
+    PRELOAD.forEach((m, i) => m && pick(m, undefined, i as Side));
+    const unlock = () => { audio.unlock(); audio.play("menu"); };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const changeLang = (lang: Lang) => {
+    const mint = (s: Slot) => (s.status === "ready" || s.status === "loading" ? s.mint ?? null : null);
+    setLang(lang, screen === "select"
+      ? { p1: mint(slots[0]), p2: mint(slots[1]), screen: "select" }
+      : {});
+  };
+
   const ready = slots[0].status === "ready" && slots[1].status === "ready";
   const startFight = () => {
     buzz([20, 40, 20]);
@@ -130,6 +154,7 @@ export function Game() {
         />
       )}
       <MuteButton />
+      {(screen === "title" || screen === "select") && <LangSwitch onChange={changeLang} />}
       {searchOpen && (
         <SearchSheet
           side={active}
@@ -162,9 +187,6 @@ function Title({ roster, onStart }: { roster: { portrait?: string; symbol: strin
       </div>
       <div className="press">{tr("TOCA PARA EMPEZAR", "TAP TO START")}</div>
       <p className="tagline">{tr("Cualquier memecoin de Solana · estadísticas reales del mercado", "Any Solana memecoin · real market stats")}</p>
-      <button className="lang" onClick={(e) => { e.stopPropagation(); setLang(LANG === "en" ? "es" : "en"); }}>
-        {LANG === "en" ? "ES" : "EN"}
-      </button>
     </div>
   );
 }
@@ -266,6 +288,36 @@ function ChallengeLink({ slot }: { slot: Slot }) {
     <button className="challenge" onClick={share}>
       🔗 {copied ? tr("¡ENLACE COPIADO!", "LINK COPIED!") : tr(`RETA A UN AMIGO CON ${slot.symbol}`, `CHALLENGE A FRIEND WITH ${slot.symbol}`)}
     </button>
+  );
+}
+
+const LANGS: { id: Lang; flag: string; name: string }[] = [
+  { id: "es", flag: "🇪🇸", name: "Español" },
+  { id: "en", flag: "🇬🇧", name: "English" },
+];
+
+/** Selector de idioma (arriba a la izquierda). */
+function LangSwitch({ onChange }: { onChange: (l: Lang) => void }) {
+  const [open, setOpen] = useState(false);
+  const cur = LANGS.find((l) => l.id === LANG)!;
+  return (
+    <div className="lang-switch" onClick={(e) => e.stopPropagation()}>
+      <button className="lang-btn" aria-label={tr("Cambiar idioma", "Change language")} aria-expanded={open}
+        onClick={() => { audio.sfx("blip"); setOpen((o) => !o); }}>
+        <span className="globe">🌐</span>{cur.id.toUpperCase()}<span className="caret">▾</span>
+      </button>
+      {open && (
+        <div className="lang-menu" role="menu">
+          <div className="lang-title">{tr("IDIOMA", "LANGUAGE")}</div>
+          {LANGS.map((l) => (
+            <button key={l.id} role="menuitemradio" aria-checked={l.id === LANG} className={l.id === LANG ? "on" : ""}
+              onClick={() => { setOpen(false); if (l.id !== LANG) onChange(l.id); }}>
+              <span>{l.flag}</span>{l.name}{l.id === LANG && <b>✓</b>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

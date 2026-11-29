@@ -125,9 +125,25 @@ const MOVES: Record<MonType, { name: string; power: number }[]> = {
   fantasma: [{ name: tr("Susurro", "Whisper"), power: 0.95 }, { name: tr("Remontada", "Comeback"), power: 1.45 }],
 };
 
+/** Nombre del ataque (normal o especial) de cada tipo. */
+export const moveName = (type: MonType, special: boolean) => MOVES[type][special ? 1 : 0].name;
+
+/** Probabilidad (0..1) de que gane `a`, simulando muchas peleas. */
+export function winChance(a: Fighter, b: Fighter, n = 1000) {
+  let w = 0;
+  for (let i = 0; i < n; i++) {
+    const ev = simulate(a, b, hashSeed("odds", String(i)));
+    if ((ev[ev.length - 1] as { winner: number }).winner === 0) w++;
+  }
+  return w / n;
+}
+
+/** Multiplicador del premio: 5 % de margen, entre x1.05 y x8 (igual que el servidor). */
+export const payoutMult = (p: number) => Math.min(8, Math.max(1.05, Math.round((0.95 / Math.max(p, 0.01)) * 100) / 100));
+
 export type BattleEvent =
-  | { kind: "attack"; by: 0 | 1; move: string; damage: number; crit: boolean; effective: boolean; hp: [number, number] }
-  | { kind: "miss"; by: 0 | 1; move: string }
+  | { kind: "attack"; by: 0 | 1; move: string; special: boolean; damage: number; crit: boolean; effective: boolean; hp: [number, number] }
+  | { kind: "miss"; by: 0 | 1; move: string; special: boolean }
   | { kind: "revive"; by: 0 | 1; hp: [number, number] }
   | { kind: "end"; winner: 0 | 1; turns: number };
 
@@ -152,12 +168,13 @@ export function simulate(a: Fighter, b: Fighter, seed: number): BattleEvent[] {
       const foe = f[1 - by];
       const myHpFrac = hp[by] / maxHp(me);
       const moves = MOVES[me.type];
-      const move = r() < 0.3 ? moves[1] : moves[0];
+      const special = r() < 0.3;
+      const move = special ? moves[1] : moves[0];
 
       // Fallo: base + esquiva si el rival es más rápido.
       const dodge = TUNING.dodge * Math.max(0, (foe.stats.spd - me.stats.spd) / (foe.stats.spd + me.stats.spd));
       if (r() < TUNING.missBase + dodge) {
-        events.push({ kind: "miss", by, move: move.name });
+        events.push({ kind: "miss", by, move: move.name, special });
         continue;
       }
       // Críticos: base + especial; las olvidadas aún más cuanto peor van.
@@ -173,7 +190,7 @@ export function simulate(a: Fighter, b: Fighter, seed: number): BattleEvent[] {
         Math.round(base * fury * (effective ? TUNING.typeMult : 1) * (crit ? 1.8 : 1) * (TUNING.varLo + r() * TUNING.varSpan)),
       );
       hp[1 - by] = Math.max(0, hp[1 - by] - damage);
-      events.push({ kind: "attack", by, move: move.name, damage, crit, effective, hp: [hp[0], hp[1]] });
+      events.push({ kind: "attack", by, move: move.name, special, damage, crit, effective, hp: [hp[0], hp[1]] });
 
       if (hp[1 - by] === 0) {
         // Las fantasma pueden resucitar una vez.

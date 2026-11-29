@@ -1,0 +1,64 @@
+# Bot del podio de Memecoin Fighters: cada 5 minutos lee las apuestas nuevas de
+# Solana devnet, las recalcula y publica el ranking en la rama `podium-data`
+# (de donde lo lee el juego). Gratis: sin servidores ni bases de datos.
+# GitHub solo ejecuta los workflows programados en la rama principal.
+name: Podio
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: podium
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  # Cuenta que paga las comisiones de las apuestas (ver app/src/battle/chain.ts).
+  SPONSOR: HUceiCSrayUg6yTXyGypmydjEBpRYrVHvWq4gXNt1yoi
+
+jobs:
+  podium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Traer el podio actual
+        run: |
+          if git fetch -q --depth=1 origin podium-data 2>/dev/null; then
+            git show FETCH_HEAD:leaderboard.json > "$RUNNER_TEMP/leaderboard.json"
+          else
+            echo "Primera ejecución: el podio empieza vacío."
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Recalcular el podio
+        working-directory: app
+        run: |
+          npm ci
+          NODE_PATH=$PWD/node_modules npx esbuild ../keeper/podium.ts --bundle --platform=node --format=cjs \
+            --outfile=../keeper/dist/podium.cjs --log-level=warning --define:import.meta.env="{}"
+          BOARD_PATH="$RUNNER_TEMP/leaderboard.json" node ../keeper/dist/podium.cjs
+
+      # La rama guarda solo el último podio (un único commit que se reemplaza).
+      - name: Publicar en la rama podium-data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/pub" && cd "$RUNNER_TEMP/pub"
+          git init -q -b podium-data
+          cp "$RUNNER_TEMP/leaderboard.json" .
+          printf '# Podio de Memecoin Fighters\n\nGenerado automáticamente por .github/workflows/podium.yml. No editar.\n' > README.md
+          git config user.name "podium-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -qm "Podio actualizado"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" podium-data

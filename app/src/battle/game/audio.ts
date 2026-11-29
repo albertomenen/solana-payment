@@ -2,7 +2,7 @@
 // (sin archivos ni música con derechos). El audio arranca tras el primer toque.
 
 type Track = "menu" | "battle";
-export type Sfx = "blip" | "hit" | "crit" | "miss" | "ko" | "win" | "revive" | "fight";
+export type Sfx = "blip" | "hit" | "crit" | "miss" | "ko" | "win" | "revive" | "fight" | "super" | "whoosh";
 
 const midi = (n: number) => 440 * 2 ** ((n - 69) / 12);
 const _ = -1; // silencio
@@ -188,6 +188,17 @@ class ChipAudio {
       case "revive":
         this.tone("triangle", 220, t, 0.5, 0.25, 880);
         this.tone("square", 440, t + 0.1, 0.45, 0.08, 1760);
+        break;
+      case "super":
+        // Carga ascendente + acorde.
+        this.tone("sawtooth", 110, t, 0.55, 0.12, 880);
+        this.tone("square", 220, t + 0.05, 0.5, 0.06, 1760);
+        [69, 73, 76, 81].forEach((n, k) => this.tone("square", midi(n), t + 0.35 + k * 0.04, 0.3, 0.07));
+        this.noise(t, 0.5, 0.12, "highpass", 3000);
+        break;
+      case "whoosh":
+        this.noise(t, 0.16, 0.22, "bandpass", 2400);
+        this.tone("triangle", 900, t, 0.14, 0.06, 300);
         break;
       case "fight":
         [60, 64, 67, 72].forEach((n, k) => this.tone("square", midi(n), t + k * 0.06, 0.12, 0.12));

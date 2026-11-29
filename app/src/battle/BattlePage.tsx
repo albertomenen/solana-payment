@@ -124,7 +124,7 @@ function FighterCard({ f, side, onClear }: { f: Fighter; side: string; onClear: 
           <div className="muted" style={{ fontSize: "0.75rem" }}>{side}</div>
           <div className="fc-name"><Logo f={f} />{c.symbol} <span className={`type-pill t-${f.type}`}>{t.emoji} {t.label}</span></div>
           <div className="muted" style={{ fontSize: "0.78rem" }}>
-            MC {fmtUsd(c.marketCap)} · 24 h {fmtPct(c.change.h24)}
+            MC {c.marketCap > 0 ? fmtUsd(c.marketCap) : "—"} · 24 h {fmtPct(c.change.h24)}
             {f.z > 1.5 && tr(" · ¡despierta!", " · waking up!")}
           </div>
         </div>

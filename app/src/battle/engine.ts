@@ -131,7 +131,10 @@ export type BattleEvent =
   | { kind: "revive"; by: 0 | 1; hp: [number, number] }
   | { kind: "end"; winner: 0 | 1; turns: number };
 
-const maxHp = (f: Fighter) => 60 + f.stats.hp * 2;
+/** Parámetros del combate (ajustados con miles de batallas entre memecoins reales). */
+export const TUNING = { hpBase: 90, hpMult: 1.2, baseDmg: 25, missBase: 0.1, dodge: 0.25, critBase: 0.06, critDiv: 900, typeMult: 1.1, varLo: 0.65, varSpan: 0.7, revive: 0.12, reviveF: 0.2 };
+
+const maxHp = (f: Fighter) => Math.round(TUNING.hpBase + f.stats.hp * TUNING.hpMult);
 
 /** Simula la batalla completa. `seed` la hace reproducible. */
 export function simulate(a: Fighter, b: Fighter, seed: number): BattleEvent[] {
@@ -151,21 +154,23 @@ export function simulate(a: Fighter, b: Fighter, seed: number): BattleEvent[] {
       const moves = MOVES[me.type];
       const move = r() < 0.3 ? moves[1] : moves[0];
 
-      if (r() < 0.1) {
+      // Fallo: base + esquiva si el rival es más rápido.
+      const dodge = TUNING.dodge * Math.max(0, (foe.stats.spd - me.stats.spd) / (foe.stats.spd + me.stats.spd));
+      if (r() < TUNING.missBase + dodge) {
         events.push({ kind: "miss", by, move: move.name });
         continue;
       }
       // Críticos: base + especial; las olvidadas aún más cuanto peor van.
-      let critChance = 0.06 + me.stats.spc / 900;
+      let critChance = TUNING.critBase + me.stats.spc / TUNING.critDiv;
       if (me.type === "fantasma") critChance += (1 - myHpFrac) * 0.15 * (0.5 + me.forgotten);
       const crit = r() < critChance;
       const effective = TYPE_INFO[me.type].beats === foe.type;
       // "Furia": moverse mucho respecto a lo normal da un pequeño extra.
       const fury = 1 + clamp(me.z, 0, 3) * 0.04;
-      const base = 20 * move.power * (me.stats.atk / (me.stats.atk + foe.stats.def)) * 2;
+      const base = TUNING.baseDmg * move.power * (me.stats.atk / (me.stats.atk + foe.stats.def)) * 2;
       const damage = Math.max(
         1,
-        Math.round(base * fury * (effective ? 1.1 : 1) * (crit ? 1.8 : 1) * (0.65 + r() * 0.7)),
+        Math.round(base * fury * (effective ? TUNING.typeMult : 1) * (crit ? 1.8 : 1) * (TUNING.varLo + r() * TUNING.varSpan)),
       );
       hp[1 - by] = Math.max(0, hp[1 - by] - damage);
       events.push({ kind: "attack", by, move: move.name, damage, crit, effective, hp: [hp[0], hp[1]] });
@@ -173,7 +178,7 @@ export function simulate(a: Fighter, b: Fighter, seed: number): BattleEvent[] {
       if (hp[1 - by] === 0) {
         // Las fantasma pueden resucitar una vez.
         const loser = (1 - by) as 0 | 1;
-        if (f[loser].type === "fantasma" && !revived[loser] && r() < 0.12 + 0.2 * f[loser].forgotten) {
+        if (f[loser].type === "fantasma" && !revived[loser] && r() < TUNING.revive + TUNING.reviveF * f[loser].forgotten) {
           revived[loser] = true;
           hp[loser] = Math.round(maxHp(f[loser]) * 0.25);
           events.push({ kind: "revive", by: loser, hp: [hp[0], hp[1]] });

@@ -72,13 +72,40 @@ const bestPair = (pairs: DexPair[], mint?: string) =>
     .sort((a, b) => num(b.liquidity?.usd) - num(a.liquidity?.usd))[0];
 
 /** Histórico diario (GeckoTerminal): volatilidad, máximo y días desde el máximo. */
+const HISTORY_TTL = 6 * 3600_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Velas diarias del pool. GeckoTerminal limita las peticiones (429): se
+ * reintenta con espera y se guarda en caché unas horas en el navegador. */
+async function dailyCandles(pool: string): Promise<number[][] | null> {
+  const key = `hist:${pool}`;
+  try {
+    const cached = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (cached && Date.now() - cached.t < HISTORY_TTL) return cached.list;
+  } catch {
+    /* sin almacenamiento */
+  }
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/day?limit=365`);
+    if (res.status === 429) {
+      await sleep(1500 * (attempt + 1));
+      continue;
+    }
+    if (!res.ok) return null; // p. ej. pool aún sin indexar
+    const list: number[][] = (await res.json())?.data?.attributes?.ohlcv_list ?? [];
+    try {
+      localStorage.setItem(key, JSON.stringify({ t: Date.now(), list }));
+    } catch {
+      /* sin almacenamiento */
+    }
+    return list;
+  }
+  return null;
+}
+
 async function history(pool: string): Promise<CoinData["history"]> {
-  const res = await fetch(
-    `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/day?limit=365`,
-  );
-  if (!res.ok) return undefined;
-  const list: number[][] = (await res.json())?.data?.attributes?.ohlcv_list ?? [];
-  if (list.length < 3) return undefined;
+  const list = await dailyCandles(pool);
+  if (!list || list.length < 3) return undefined;
   const rows = [...list].sort((a, b) => a[0] - b[0]); // [ts, o, h, l, c, v]
   const closes = rows.map((r) => r[4]).filter((c) => c > 0);
   const rets = closes.slice(1).map((c, i) => Math.log(c / closes[i])).slice(-30);
@@ -101,8 +128,21 @@ export async function fetchCoin(mint: string): Promise<CoinData> {
   const pair = bestPair((await res.json()).pairs ?? [], mint);
   if (!pair) throw new Error(tr("No hay mercado en Solana para ese token", "No Solana market for that token"));
   const coin = fromPair(pair);
-  coin.history = await history(pair.pairAddress).catch(() => undefined);
+  const [hist, icon] = await Promise.all([
+    history(pair.pairAddress).catch(() => undefined),
+    coin.image ? Promise.resolve(undefined) : jupiterIcon(mint).catch(() => undefined),
+  ]);
+  coin.history = hist;
+  coin.image ??= icon;
   return coin;
+}
+
+/** Logo según Jupiter (lo tiene para casi todo token, también los recién creados en pump.fun). */
+async function jupiterIcon(mint: string): Promise<string | undefined> {
+  const res = await fetch(`https://lite-api.jup.ag/tokens/v2/search?query=${mint}`);
+  if (!res.ok) return undefined;
+  const list: { id: string; icon?: string }[] = await res.json();
+  return list.find((t) => t.id === mint)?.icon || undefined;
 }
 
 export async function searchCoins(q: string): Promise<{ mint: string; symbol: string; name: string; image?: string }[]> {

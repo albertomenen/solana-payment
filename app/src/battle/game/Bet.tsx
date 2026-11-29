@@ -1,7 +1,7 @@
 // Pantalla de apuesta: eliges quién gana y cuántas fichas te juegas.
 import { CSSProperties, useMemo, useState } from "react";
 import { Fighter, TYPE_INFO, payoutMult, winChance } from "../engine";
-import { BetResult, MIN_STAKE, ONLINE, Profile, backend, tierOf } from "../backend";
+import { BetResult, MIN_STAKE, Profile, backend, tierOf } from "../backend";
 import { LOCALE, tr } from "../../i18n";
 import { audio } from "./audio";
 
@@ -62,7 +62,7 @@ export function NameForm({ onDone }: { onDone: (p: Profile) => void }) {
         autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" />
       {err && <div className="bet-err">{err}</div>}
       <button className="fight-btn" disabled={busy || name.trim().length < 3}>{busy ? "…" : tr("¡ENTRAR!", "JOIN!")}</button>
-      {!ONLINE && <small>{tr("El ranking global aún no está activado: tus fichas se guardan en este dispositivo.", "The global ranking isn't on yet: your chips are saved on this device.")}</small>}
+      <small>{tr("Fichas virtuales sin valor real. Tus apuestas quedan registradas en Solana devnet.", "Virtual chips with no real value. Your bets are recorded on Solana devnet.")}</small>
     </form>
   );
 }
@@ -172,9 +172,10 @@ export function Bet({ f, sprites, profile, setProfile, onBet, onFree, onPodium, 
             </div>
           )}
           {err && <div className="bet-err">{err}</div>}
-          {ONLINE
-            ? <p className="bet-note">{tr("El servidor decide cada pelea apostada: nadie puede hacer trampa.", "The server decides every bet fight: no one can cheat.")}</p>
-            : <p className="bet-note">{tr("Fichas virtuales sin valor real.", "Virtual chips with no real value.")}</p>}
+          <p className="bet-note">{tr(
+            "Cada apuesta queda registrada en Solana devnet y el resultado sale del bloque en el que entra: nadie puede hacer trampa. Fichas sin valor real.",
+            "Every bet is recorded on Solana devnet and the result comes from the block it lands in: no one can cheat. Chips have no real value.",
+          )}</p>
         </>
       )}
 

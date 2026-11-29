@@ -1,6 +1,6 @@
 // Podio: los 3 mejores en escalones + la tabla, por fichas o por mejor racha.
 import { useEffect, useState } from "react";
-import { Board, BoardRow, MIN_BETS_PODIUM, ONLINE, Profile, TIERS, backend, tierOf } from "../backend";
+import { Board, BoardRow, MIN_BETS_PODIUM, Profile, TIERS, backend, tierOf } from "../backend";
 import { tr } from "../../i18n";
 import { Chip, fmtChips } from "./Bet";
 
@@ -69,14 +69,17 @@ export function Podium({ profile, onClose }: { profile: Profile | null | undefin
             {profile && (
               <div className="board-me">
                 <span>{tr("Tú", "You")}: <b>{profile.name}</b></span>
-                <span>{profile.rank && ONLINE ? `#${profile.rank} · ` : ""}<Chip />{fmtChips(profile.balance)} · 🔥 {profile.best_streak}</span>
+                <span>{profile.rank ? `#${profile.rank} · ` : ""}<Chip />{fmtChips(profile.balance)} · 🔥 {profile.best_streak}</span>
               </div>
             )}
             <p className="board-note">
-              {ONLINE
-                ? tr(`Para entrar en el podio de fichas hacen falta ${MIN_BETS_PODIUM} apuestas. ${board.players} jugadores.`,
-                     `${MIN_BETS_PODIUM} bets needed to enter the chips podium. ${board.players} players.`)
-                : tr("El ranking global aún no está activado: aquí ves tus propias marcas.", "The global ranking isn't on yet: these are your own records.")}
+              {tr(`Para entrar en el podio de fichas hacen falta ${MIN_BETS_PODIUM} apuestas. ${board.players} jugadores.`,
+                  `${MIN_BETS_PODIUM} bets needed to enter the chips podium. ${board.players} players.`)}
+              {" "}
+              {tr("El podio se actualiza cada pocos minutos", "The podium updates every few minutes")}
+              {board.updated && Date.parse(board.updated) > 0
+                ? ` (${tr("hace", "")} ${Math.max(1, Math.round((Date.now() - Date.parse(board.updated)) / 60_000))} min${tr("", " ago")}).`
+                : "."}
             </p>
             <div className="tiers">
               {TIERS.map((t) => (

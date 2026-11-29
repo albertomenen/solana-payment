@@ -165,9 +165,6 @@ jobs:
         working-directory: app
         env:
           VITE_PROGRAM_ID: ${{ needs.program.outputs.program_id }}
-          # Ranking global de Memecoin Fighters (opcional; ver supabase/README.md).
-          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           BASE_PATH: /${{ github.event.repository.name }}/
         run: |
           npm ci

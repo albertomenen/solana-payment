@@ -859,6 +859,9 @@ function BetOutcome({ bet }: { bet: PlacedBet }) {
         {p.streak >= 2 && <span className="hot">🔥 {tr(`racha de ${p.streak}`, `${p.streak} in a row`)}</span>}
         {p.rank && <span>#{p.rank}{rankUp ? " ▲" : ""}</span>}
       </div>
+      <a className="out-proof" href={`https://explorer.solana.com/tx/${bet.signature}?cluster=devnet`} target="_blank" rel="noreferrer">
+        🔗 {tr("Ver apuesta en Solana", "View bet on Solana")}
+      </a>
       {after.index > before.index && <div className="out-tier up">{tr("¡SUBES A", "PROMOTED TO")} {after.icon} {after.name.toUpperCase()}!</div>}
       {after.index < before.index && <div className="out-tier down">{tr("Bajas a", "Down to")} {after.icon} {after.name}</div>}
       {p.streak > 0 && p.streak === p.best_streak && p.streak >= 3 && <div className="out-tier up">{tr("¡NUEVO RÉCORD DE RACHA!", "NEW STREAK RECORD!")}</div>}

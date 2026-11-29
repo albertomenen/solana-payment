@@ -546,3 +546,4 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .tiers small { color: var(--muted); font-weight: 600; }
 .screen-bet .mute { top: 10px; }
 .mf:has(.winner) .mute { display: none; }
+.out-proof { display: inline-block; margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--muted); }

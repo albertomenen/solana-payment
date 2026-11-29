@@ -5,11 +5,15 @@ import { LAMPORTS_PER_SOL, PublicKey, Transaction, TransactionInstruction } from
 import { getMint } from "@solana/spl-token";
 import type React from "react";
 import { DEFAULT_MINT, PROGRAM_ID } from "./config";
+import { LANG, LOCALE, setLang, tr } from "./i18n";
+import { BattlePage } from "./battle/BattlePage";
+import { FEEDS, OnchainPrice, PRICE_WINDOW, THRESHOLD_EXPO, feedSymbol, fromHex, pushFeedAddress, readPushPrice, resolveWithPushIx, scaled, toHex } from "./pyth";
 import {
   Bet,
   BetStatus,
   Outcome,
   PROGRAM_ERRORS,
+  PROGRAM_ERRORS_EN,
   acceptBetIx,
   arbiterResolveIx,
   ata,
@@ -26,13 +30,13 @@ import {
 const short = (k: PublicKey) => `${k.toBase58().slice(0, 4)}…${k.toBase58().slice(-4)}`;
 const now = () => Math.floor(Date.now() / 1000);
 const fmtDate = (t: number) =>
-  new Date(t * 1000).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  new Date(t * 1000).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function fmtAmount(v: bigint, decimals: number) {
   const s = v.toString().padStart(decimals + 1, "0");
   const int = s.slice(0, s.length - decimals);
   const frac = s.slice(s.length - decimals).replace(/0+$/, "").slice(0, 2);
-  return frac ? `${int},${frac}` : int;
+  return frac ? `${int}${LANG === "en" ? "." : ","}${frac}` : int;
 }
 
 function parseAmount(s: string, decimals: number): bigint | null {
@@ -56,13 +60,14 @@ function explainError(e: unknown): string {
   const hex = text.match(/custom program error: 0x([0-9a-f]+)/i);
   if (hex) {
     const code = parseInt(hex[1], 16);
-    if (code >= 6000 && PROGRAM_ERRORS[code - 6000]) return PROGRAM_ERRORS[code - 6000];
-    if (code === 1) return "Saldo de USDC insuficiente";
-    return `Error del programa (código ${code})`;
+    const errs = LANG === "en" ? PROGRAM_ERRORS_EN : PROGRAM_ERRORS;
+    if (code >= 6000 && errs[code - 6000]) return errs[code - 6000];
+    if (code === 1) return tr("Saldo de USDC insuficiente", "Not enough USDC");
+    return tr(`Error del programa (código ${code})`, `Program error (code ${code})`);
   }
-  if (/User rejected/i.test(text)) return "Has cancelado la operación";
+  if (/User rejected/i.test(text)) return tr("Has cancelado la operación", "You cancelled the request");
   if (/insufficient (funds|lamports)|no record of a prior credit/i.test(text))
-    return "Necesitas SOL de prueba para la comisión";
+    return tr("Necesitas SOL de prueba para la comisión", "You need some test SOL for the fee");
   return (e as Error)?.message ?? String(e);
 }
 
@@ -203,12 +208,28 @@ function useSend() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
 
+  /** Ejecuta `fn` mostrando el estado (cargando, éxito o error). */
+  const run = useCallback(async (fn: () => Promise<string | undefined>, okText: string) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const sig = await fn();
+      setMsg({ ok: true, text: okText, sig });
+      celebrate(okText);
+      return true;
+    } catch (e) {
+      console.error(e);
+      setMsg({ ok: false, text: explainError(e) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const send = useCallback(
     async (ixs: TransactionInstruction[], okText: string) => {
       if (!publicKey) return false;
-      setBusy(true);
-      setMsg(null);
-      try {
+      return run(async () => {
         const latest = await connection.getLatestBlockhash();
         const tx = new Transaction({ feePayer: publicKey, ...latest }).add(...ixs);
         const sig = await sendTransaction(tx, connection);
@@ -217,20 +238,12 @@ function useSend() {
           const t = await connection.getTransaction(sig, { maxSupportedTransactionVersion: 0 });
           throw { logs: t?.meta?.logMessages ?? [], message: JSON.stringify(res.value.err) };
         }
-        setMsg({ ok: true, text: okText, sig });
-        celebrate(okText);
-        return true;
-      } catch (e) {
-        console.error(e);
-        setMsg({ ok: false, text: explainError(e) });
-        return false;
-      } finally {
-        setBusy(false);
-      }
+        return sig;
+      }, okText);
     },
-    [connection, publicKey, sendTransaction],
+    [connection, publicKey, sendTransaction, run],
   );
-  return { send, busy, msg };
+  return { send, run, busy, msg };
 }
 
 function Toast({ msg }: { msg: Msg }) {
@@ -242,7 +255,7 @@ function Toast({ msg }: { msg: Msg }) {
         <>
           {" · "}
           <a target="_blank" rel="noreferrer" href={`https://explorer.solana.com/tx/${msg.sig}?cluster=devnet`}>
-            Ver en el explorador
+            {tr("Ver en el explorador", "View in explorer")}
           </a>
         </>
       )}
@@ -280,22 +293,51 @@ function useBalances(mintStr: string, refresh: unknown) {
   return { sol, token, decimals };
 }
 
+/** Último precio de Pyth publicado on-chain para un feed (se refresca cada 15 s). */
+function useLivePrice(feedHex: string | null) {
+  const { connection } = useConnection();
+  const [price, setPrice] = useState<OnchainPrice | null>(null);
+  useEffect(() => {
+    setPrice(null);
+    if (!feedHex) return;
+    let alive = true;
+    const load = () => readPushPrice(connection, feedHex).then((p) => alive && setPrice(p)).catch(() => {});
+    load();
+    const id = setInterval(load, 15_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [connection, feedHex]);
+  return price;
+}
+
+const fmtUsd = (v: number) => {
+  const n = v.toLocaleString(LOCALE, { maximumFractionDigits: v >= 1000 ? 0 : 2, minimumFractionDigits: v >= 1000 ? 0 : 2 });
+  return LANG === "en" ? `$${n}` : `${n} $`;
+};
+
 // ================= app =================
 
+const CONFIRM = tr("Confirma en tu wallet", "Confirm in your wallet");
+const LOW_BALANCE = tr("Saldo insuficiente", "Insufficient balance");
+const YOU = tr("Tú", "You");
+const winsLabel = (name: string) => (LANG === "en" ? `${name} win${name === "You" ? "" : "s"}` : `Gana ${name}`);
+
 const WALLET_LABELS = {
-  "change-wallet": "Cambiar wallet",
-  connecting: "Conectando…",
-  "copy-address": "Copiar dirección",
-  copied: "Copiada",
-  disconnect: "Desconectar",
-  "has-wallet": "Conectar",
-  "no-wallet": "Conectar",
+  "change-wallet": tr("Cambiar wallet", "Change wallet"),
+  connecting: tr("Conectando…", "Connecting…"),
+  "copy-address": tr("Copiar dirección", "Copy address"),
+  copied: tr("Copiada", "Copied"),
+  disconnect: tr("Desconectar", "Disconnect"),
+  "has-wallet": tr("Conectar", "Connect"),
+  "no-wallet": tr("Conectar", "Connect"),
 };
 
 export function App() {
   const hash = useHashRoute();
   const { wallets } = useWallet();
-  const route = hash.startsWith("#/bet/") ? "bet" : hash === "#/new" ? "new" : "home";
+  const route = hash.startsWith("#/bet/") ? "bet" : hash === "#/new" ? "new" : hash.startsWith("#/battle") ? "battle" : "home";
   const here = window.location.href;
   useTapFeedback();
 
@@ -310,12 +352,17 @@ export function App() {
       <div className="topbar">
         <div className="left">
           {route !== "home" && (
-            <button className="icon-btn" aria-label="Volver" onClick={() => (window.location.hash = "#/")}>
+            <button className="icon-btn" aria-label={tr("Volver", "Back")} onClick={() => (window.location.hash = "#/")}>
               <Icon d={ICONS.back} />
             </button>
           )}
-          <span className="title">{route === "new" ? "Nueva apuesta" : route === "bet" ? "Apuesta" : "Apuestas"}</span>
+          <span className="title">{route === "new" ? tr("Nueva apuesta", "New bet") : route === "bet" ? tr("Apuesta", "Bet") : route === "battle" ? tr("Batallas", "Battles") : tr("Apuestas", "Bets")}</span>
           {route === "home" && <span className="net-pill">Devnet</span>}
+          {route === "home" && (
+            <button className="lang-pill" onClick={() => setLang(LANG === "en" ? "es" : "en")} aria-label={tr("Cambiar idioma", "Change language")}>
+              {LANG === "en" ? "ES" : "EN"}
+            </button>
+          )}
         </div>
         <BaseWalletMultiButton labels={WALLET_LABELS} />
       </div>
@@ -324,24 +371,24 @@ export function App() {
         <div className="notice accent">
           <span className="dot" />
           <div>
-            No se detecta ninguna wallet. En el móvil, abre esta web dentro de Phantom.{" "}
+            {tr("No se detecta ninguna wallet. En el móvil, abre esta web dentro de Phantom.", "No wallet detected. On your phone, open this site inside Phantom.")}{" "}
             <a href={`https://phantom.app/ul/browse/${encodeURIComponent(here)}?ref=${encodeURIComponent(window.location.origin)}`}>
-              Abrir en Phantom
+              {tr("Abrir en Phantom", "Open in Phantom")}
             </a>
           </div>
         </div>
       )}
 
       <div className={`page ${dir}`} key={hash}>
-        {route === "bet" ? <BetView address={hash.slice(6)} /> : route === "new" ? <CreateBet /> : <Home />}
+        {route === "bet" ? <BetView address={hash.slice(6)} /> : route === "new" ? <CreateBet /> : route === "battle" ? <BattlePage /> : <Home />}
       </div>
       <SuccessOverlay />
 
       <p className="muted center" style={{ fontSize: "0.75rem", marginTop: 28 }}>
-        Red de pruebas: el dinero no es real ·{" "}
+        {tr("Red de pruebas: el dinero no es real", "Test network: the money isn't real")} ·{" "}
         <a className="muted" target="_blank" rel="noreferrer"
           href={`https://explorer.solana.com/address/${PROGRAM_ID.toBase58()}?cluster=devnet`}>
-          programa {short(PROGRAM_ID)}
+          {tr("programa", "program")} {short(PROGRAM_ID)}
         </a>
       </p>
     </div>
@@ -359,37 +406,46 @@ function Home() {
       <div className="hero">
         {publicKey ? (
           <>
-            <div className="label">Saldo para apostar</div>
+            <div className="label">{tr("Saldo para apostar", "Balance to bet")}</div>
             <div className="big">
               {token === null || decimals === null ? "—" : fmtAmount(token, decimals)}
               <small>USDC</small>
             </div>
-            <div className="sub">{sol === null ? " " : `${sol.toLocaleString("es-ES", { maximumFractionDigits: 3 })} SOL para comisiones`}</div>
+            <div className="sub">{sol === null ? " " : `${sol.toLocaleString(LOCALE, { maximumFractionDigits: 3 })} ${tr("SOL para comisiones", "SOL for fees")}`}</div>
           </>
         ) : (
           <>
-            <div className="big" style={{ fontSize: "1.9rem" }}>Apuesta con tus amigos</div>
-            <div className="sub">El dinero queda bloqueado en un contrato y se paga solo al ganador.</div>
+            <div className="big" style={{ fontSize: "1.9rem" }}>{tr("Apuesta con tus amigos", "Bet with your friends")}</div>
+            <div className="sub">{tr("El dinero queda bloqueado en un contrato y se paga solo al ganador.", "The money is locked in a contract and paid to the winner automatically.")}</div>
           </>
         )}
       </div>
 
       <div className="actions">
         <button className="action" onClick={() => (window.location.hash = "#/new")}>
-          <span className="ic"><Icon d={ICONS.plus} /></span>Nueva apuesta
+          <span className="ic"><Icon d={ICONS.plus} /></span>{tr("Nueva apuesta", "New bet")}
         </button>
         <a className="action" target="_blank" rel="noreferrer" href="https://faucet.circle.com">
-          <span className="ic"><Icon d={ICONS.drop} /></span>USDC de prueba
+          <span className="ic"><Icon d={ICONS.drop} /></span>{tr("USDC de prueba", "Test USDC")}
         </a>
         <a className="action" target="_blank" rel="noreferrer" href="https://faucet.solana.com">
-          <span className="ic"><Icon d={ICONS.bolt} /></span>SOL de prueba
+          <span className="ic"><Icon d={ICONS.bolt} /></span>{tr("SOL de prueba", "Test SOL")}
         </a>
       </div>
+
+      <a className="promo" href="#/battle">
+        <span style={{ fontSize: "2rem" }}>⚔️</span>
+        <div style={{ flex: 1 }}>
+          <strong>{tr("Batallas de memecoins", "Memecoin battles")}</strong>
+          <span className="muted" style={{ fontSize: "0.85rem" }}>{tr("Pon a pelear tus memecoins. Prototipo, sin dinero.", "Make your memecoins fight. Prototype, no money.")}</span>
+        </div>
+        <Icon d={ICONS.back.replace("M15 18l-6-6 6-6", "M9 18l6-6-6-6")} />
+      </a>
 
       {publicKey && sol === 0 && (
         <div className="notice">
           <span className="dot" />
-          <div>Necesitas un poco de SOL de devnet para pagar las comisiones. Pídelo en <a target="_blank" rel="noreferrer" href="https://faucet.solana.com">faucet.solana.com</a>.</div>
+          <div>{tr("Necesitas un poco de SOL de devnet para pagar las comisiones. Pídelo en", "You need a little devnet SOL to pay fees. Get some at")} <a target="_blank" rel="noreferrer" href="https://faucet.solana.com">faucet.solana.com</a>.</div>
         </div>
       )}
 
@@ -401,10 +457,14 @@ function Home() {
 function statusInfo(b: Bet): { text: string; cls: string } {
   const t = now();
   if (b.status === BetStatus.Open)
-    return b.acceptDeadline > t ? { text: "Esperando rival", cls: "warn" } : { text: "Caducada", cls: "" };
-  if (b.status === BetStatus.Matched)
-    return b.resolveDeadline > t ? { text: "En juego", cls: "live" } : { text: "Plazo vencido", cls: "warn" };
-  return { text: "Lista para cobrar", cls: "done" };
+    return b.acceptDeadline > t ? { text: tr("Esperando rival", "Waiting for opponent"), cls: "warn" } : { text: tr("Caducada", "Expired"), cls: "" };
+  if (b.status === BetStatus.Matched) {
+    if (b.resolveDeadline <= t || (b.condition && b.condition.resolveAt + PRICE_WINDOW < t))
+      return { text: tr("Plazo vencido", "Deadline passed"), cls: "warn" };
+    if (b.condition && b.condition.resolveAt <= t) return { text: tr("Lista para resolver", "Ready to resolve"), cls: "warn" };
+    return { text: tr("En juego", "Live"), cls: "live" };
+  }
+  return { text: tr("Lista para cobrar", "Ready to collect"), cls: "done" };
 }
 
 function BetRow({ b, decimals, i }: { b: Bet; decimals: number; i: number }) {
@@ -417,7 +477,7 @@ function BetRow({ b, decimals, i }: { b: Bet; decimals: number; i: number }) {
       </div>
       <div className="amt">
         {fmtAmount(b.stake * 2n, decimals)} USDC
-        <div className="s">bote</div>
+        <div className="s">{tr("bote", "pot")}</div>
       </div>
     </a>
   );
@@ -435,7 +495,7 @@ function BetList() {
       .catch((e) => setError(String(e?.message ?? e)));
   }, [connection]);
 
-  if (error) return <div className="notice"><span className="dot" /><div>No se pudo conectar con devnet: {error}</div></div>;
+  if (error) return <div className="notice"><span className="dot" /><div>{tr("No se pudo conectar con devnet", "Couldn't connect to devnet")}: {error}</div></div>;
 
   const me = publicKey?.toBase58();
   const mine = (bets ?? []).filter((b) => b.creator.toBase58() === me || b.acceptor.toBase58() === me);
@@ -453,19 +513,19 @@ function BetList() {
     <>
       {publicKey && (
         <>
-          <div className="section-title">Mis apuestas <span>{bets ? mine.length : ""}</span></div>
+          <div className="section-title">{tr("Mis apuestas", "My bets")} <span>{bets ? mine.length : ""}</span></div>
           <div className="list">
             {bets === null ? <Skeleton />
               : mine.length ? mine.map(row)
-              : <div className="empty">Aún no tienes apuestas. ¡Crea la primera!</div>}
+              : <div className="empty">{tr("Aún no tienes apuestas. ¡Crea la primera!", "No bets yet. Create your first one!")}</div>}
           </div>
         </>
       )}
-      <div className="section-title">Abiertas para ti <span>{bets ? open.length : ""}</span></div>
+      <div className="section-title">{tr("Abiertas para ti", "Open for you")} <span>{bets ? open.length : ""}</span></div>
       <div className="list">
         {bets === null ? <Skeleton />
           : open.length ? open.map(row)
-          : <div className="empty">No hay apuestas abiertas ahora mismo.</div>}
+          : <div className="empty">{tr("No hay apuestas abiertas ahora mismo.", "No open bets right now.")}</div>}
       </div>
     </>
   );
@@ -473,20 +533,16 @@ function BetList() {
 
 // ================= crear =================
 
-const ACCEPT_OPTS = [
-  { label: "10 min", s: 600 },
-  { label: "1 hora", s: 3600 },
-  { label: "1 día", s: 86400 },
-  { label: "1 semana", s: 604800 },
-];
-const RESOLVE_OPTS = [
-  { label: "1 hora", s: 3600 },
-  { label: "1 día", s: 86400 },
-  { label: "1 semana", s: 604800 },
-  { label: "1 mes", s: 2592000 },
-  { label: "6 meses", s: 15552000 },
-];
+const T_10M = { label: "10 min", s: 600 };
+const T_1H = { label: tr("1 hora", "1 hour"), s: 3600 };
+const T_1D = { label: tr("1 día", "1 day"), s: 86400 };
+const T_1W = { label: tr("1 semana", "1 week"), s: 604800 };
+const T_1MO = { label: tr("1 mes", "1 month"), s: 2592000 };
+const ACCEPT_OPTS = [T_10M, T_1H, T_1D, T_1W];
+const RESOLVE_OPTS = [T_1H, T_1D, T_1W, T_1MO, { label: tr("6 meses", "6 months"), s: 15552000 }];
 const QUICK_AMOUNTS = ["1", "5", "10", "25"];
+const PRICE_AT_OPTS = [T_10M, T_1H, T_1D, T_1W, T_1MO];
+const DAY = 86400;
 
 function CreateBet() {
   const { publicKey } = useWallet();
@@ -500,6 +556,29 @@ function CreateBet() {
   const [resolveS, setResolveS] = useState(2592000);
   const [mintStr, setMintStr] = useState(DEFAULT_MINT);
   const { token, decimals } = useBalances(mintStr, msg);
+  // Apuesta de precio (oráculo de Pyth).
+  const [kind, setKind] = useState<"vote" | "price">("vote");
+  const [feed, setFeed] = useState<(typeof FEEDS)[number]>(FEEDS[0]);
+  const [above, setAbove] = useState(true);
+  const [thresholdStr, setThresholdStr] = useState("");
+  const [priceAtS, setPriceAtS] = useState(86400);
+  const livePrice = useLivePrice(kind === "price" ? feed.id : null);
+  const isPrice = kind === "price";
+  const threshold = Number(thresholdStr.replace(",", "."));
+
+  // Al cambiar de activo, proponer una vez el precio actual como umbral
+  // (sin volver a rellenarlo si el usuario borra el campo para escribir).
+  const prefilledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (livePrice !== null && livePrice.address.equals(pushFeedAddress(feed.id)) && prefilledFor.current !== feed.id) {
+      prefilledFor.current = feed.id;
+      setThresholdStr(String(Math.round(livePrice.price)));
+    }
+  }, [livePrice, feed]);
+  // En apuestas de precio, aceptar siempre antes de que se mire el precio.
+  useEffect(() => {
+    if (isPrice && acceptS > priceAtS) setAcceptS([...ACCEPT_OPTS].reverse().find((o) => o.s <= priceAtS)!.s);
+  }, [isPrice, acceptS, priceAtS]);
 
   const dec = decimals ?? 6;
   const stake = parseAmount(amount || "0", dec);
@@ -514,13 +593,19 @@ function CreateBet() {
   }, [acceptS, resolveS]);
 
   let blocker = "";
-  if (!publicKey) blocker = "Conecta tu wallet";
-  else if (!stake || stake <= 0n) blocker = "Introduce un importe";
-  else if (decimals === null) blocker = "Token no válido";
-  else if (token !== null && stake > token) blocker = "Saldo insuficiente";
-  else if (!description.trim()) blocker = "Escribe qué apostáis";
-  else if (mode === "friend" && (opp === null || opp === "invalid")) blocker = "Dirección del amigo no válida";
-  else if (arb === "invalid") blocker = "Dirección del árbitro no válida";
+  if (!publicKey) blocker = tr("Conecta tu wallet", "Connect your wallet");
+  else if (!stake || stake <= 0n) blocker = tr("Introduce un importe", "Enter an amount");
+  else if (decimals === null) blocker = tr("Token no válido", "Invalid token");
+  else if (token !== null && stake > token) blocker = LOW_BALANCE;
+  else if (isPrice && !(threshold > 0)) blocker = tr("Indica el precio", "Enter the price");
+  else if (!isPrice && !description.trim()) blocker = tr("Escribe qué apostáis", "Describe the bet");
+  else if (mode === "friend" && (opp === null || opp === "invalid")) blocker = tr("Dirección del amigo no válida", "Invalid friend address");
+  else if (!isPrice && arb === "invalid") blocker = tr("Dirección del árbitro no válida", "Invalid arbiter address");
+
+  const priceSentence = (t: number) =>
+    LANG === "en"
+      ? `${feed.symbol} ${above ? "above" : "below"} ${fmtUsd(threshold || 0)} on ${fmtDate(t + priceAtS)}`
+      : `${feed.symbol} ${above ? "por encima de" : "por debajo de"} ${fmtUsd(threshold || 0)} el ${fmtDate(t + priceAtS)}`;
 
   const amountRef = useBump<HTMLDivElement>(amount);
   const winRef = useBump<HTMLElement>(amount);
@@ -541,14 +626,23 @@ function CreateBet() {
       creator: publicKey,
       mint: new PublicKey(mintStr),
       betId,
-      description: description.trim(),
+      description: isPrice ? priceSentence(t) : description.trim(),
       stake,
       opponent: opp instanceof PublicKey ? opp : null,
-      arbiter: arb instanceof PublicKey ? arb : null,
+      arbiter: !isPrice && arb instanceof PublicKey ? arb : null,
       acceptDeadline: t + acceptS,
-      resolveDeadline: t + resolveS,
+      resolveDeadline: isPrice ? t + priceAtS + DAY : t + resolveS,
+      condition: isPrice
+        ? {
+            feedId: fromHex(feed.id),
+            threshold: BigInt(Math.round(threshold * 10 ** -THRESHOLD_EXPO)),
+            expo: THRESHOLD_EXPO,
+            above,
+            resolveAt: t + priceAtS,
+          }
+        : null,
     });
-    if (await send([ix], "¡Apuesta creada!")) window.location.hash = `#/bet/${bet.toBase58()}`;
+    if (await send([ix], tr("¡Apuesta creada!", "Bet created!"))) window.location.hash = `#/bet/${bet.toBase58()}`;
   }
 
   return (
@@ -557,7 +651,7 @@ function CreateBet() {
         <div className="amount-input" ref={amountRef}>
           <input
             inputMode="decimal"
-            aria-label="Importe"
+            aria-label={tr("Importe", "Amount")}
             value={amount}
             style={{ width: `${Math.max(1, amount.length)}ch` }}
             onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ""))}
@@ -565,9 +659,9 @@ function CreateBet() {
           <span className="unit">USDC</span>
         </div>
         <div className="balance-line">
-          {publicKey && token !== null ? <>Disponible: {fmt(token)} USDC</> : "Lo que pone cada uno"}
+          {publicKey && token !== null ? <>{tr("Disponible", "Available")}: {fmt(token)} USDC</> : tr("Lo que pone cada uno", "What each of you puts in")}
           {publicKey && token !== null && token > 0n && (
-            <button className="max-btn" onClick={() => setAmount(fmtAmount(token, dec).replace(",", "."))}>MÁX</button>
+            <button className="max-btn" onClick={() => setAmount(fmtAmount(token, dec).replace(",", "."))}>{tr("MÁX", "MAX")}</button>
           )}
         </div>
         <div className="chips">
@@ -579,63 +673,112 @@ function CreateBet() {
 
       {stake !== null && stake > 0n && (
         <div className="summary">
-          <div className="line"><span>Tú pones</span><strong>{fmt(stake)} USDC</strong></div>
-          <div className="line"><span>Tu rival pone</span><strong>{fmt(stake)} USDC</strong></div>
-          <div className="line"><span>Si ganas te llevas</span><strong className="win" ref={winRef}>{fmt(stake * 2n)} USDC</strong></div>
+          <div className="line"><span>{tr("Tú pones", "You put in")}</span><strong>{fmt(stake)} USDC</strong></div>
+          <div className="line"><span>{tr("Tu rival pone", "Your opponent puts in")}</span><strong>{fmt(stake)} USDC</strong></div>
+          <div className="line"><span>{tr("Si ganas te llevas", "If you win you get")}</span><strong className="win" ref={winRef}>{fmt(stake * 2n)} USDC</strong></div>
         </div>
       )}
 
       <div className="field">
-        <label>¿Qué apostáis?</label>
-        <input className="input" value={description} maxLength={200}
-          placeholder="El Real Madrid gana la Champions" onChange={(e) => setDescription(e.target.value)} />
-        <p className="hint">Tú apuestas a que ocurre; tu rival, a que no.</p>
+        <label>{tr("¿Cómo se decide?", "How is it decided?")}</label>
+        <div className="segmented" data-pos={isPrice ? 1 : 0}>
+          <button className={!isPrice ? "on" : ""} onClick={() => setKind("vote")}>{tr("Lo votáis vosotros", "You both vote")}</button>
+          <button className={isPrice ? "on" : ""} onClick={() => setKind("price")}>{tr("Precio cripto · Pyth", "Crypto price · Pyth")}</button>
+        </div>
       </div>
 
+      {!isPrice ? (
+        <div className="field reveal" key="vote">
+          <label>{tr("¿Qué apostáis?", "What are you betting on?")}</label>
+          <input className="input" value={description} maxLength={200}
+            placeholder={tr("El Real Madrid gana la Champions", "Real Madrid wins the Champions League")} onChange={(e) => setDescription(e.target.value)} />
+          <p className="hint">{tr("Tú apuestas a que ocurre; tu rival, a que no.", "You bet it happens; your opponent bets it doesn't.")}</p>
+        </div>
+      ) : (
+        <div className="reveal" key="price">
+          <div className="field">
+            <label>{tr("Activo", "Asset")}</label>
+            <div className="chips left">
+              {FEEDS.map((f) => (
+                <button key={f.id} className={`chip ${feed.id === f.id ? "on" : ""}`} onClick={() => setFeed(f)}>{f.symbol}</button>
+              ))}
+            </div>
+            <p className="hint">{livePrice === null ? tr("Consultando precio en Pyth…", "Fetching price from Pyth…") : `${tr("Ahora", "Now")}: ${fmtUsd(livePrice.price)} (Pyth)`}</p>
+          </div>
+          <div className="field">
+            <label>{tr(`Tú apuestas a que ${feed.symbol} estará…`, `You bet ${feed.symbol} will be…`)}</label>
+            <div className="segmented" data-pos={above ? 0 : 1}>
+              <button className={above ? "on" : ""} onClick={() => setAbove(true)}>{tr("Por encima de", "Above")}</button>
+              <button className={!above ? "on" : ""} onClick={() => setAbove(false)}>{tr("Por debajo de", "Below")}</button>
+            </div>
+            <div className="input-wrap" style={{ marginTop: 8 }}>
+              <input className="input" inputMode="decimal" value={thresholdStr}
+                onChange={(e) => setThresholdStr(e.target.value.replace(/[^\d.,]/g, ""))} />
+              <span className="paste" style={{ pointerEvents: "none" }}>USD</span>
+            </div>
+          </div>
+          <div className="field">
+            <label>{tr("Se mira el precio dentro de", "Price is checked in")}</label>
+            <div className="chips left">
+              {PRICE_AT_OPTS.map((o) => (
+                <button key={o.s} className={`chip ${priceAtS === o.s ? "on" : ""}`} onClick={() => setPriceAtS(o.s)}>{o.label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="notice accent">
+            <span className="dot" />
+            <div>
+              {tr("Ganas tú si", "You win if")} <strong>{priceSentence(now())}</strong>. {tr("Si no, gana tu rival.", "Otherwise, your opponent wins.")}{" "}
+              {tr("Lo decide el primer precio oficial de Pyth publicado a partir de esa hora: nadie tiene que votar.", "It's decided by the first official Pyth price published from that time on: no one has to vote.")}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="field">
-        <label>¿Contra quién?</label>
+        <label>{tr("¿Contra quién?", "Against whom?")}</label>
         <div className="segmented" data-pos={mode === "friend" ? 1 : 0}>
-          <button className={mode === "anyone" ? "on" : ""} onClick={() => setMode("anyone")}>Quien tenga el enlace</button>
-          <button className={mode === "friend" ? "on" : ""} onClick={() => setMode("friend")}>Un amigo concreto</button>
+          <button className={mode === "anyone" ? "on" : ""} onClick={() => setMode("anyone")}>{tr("Quien tenga el enlace", "Anyone with the link")}</button>
+          <button className={mode === "friend" ? "on" : ""} onClick={() => setMode("friend")}>{tr("Un amigo concreto", "A specific friend")}</button>
         </div>
         {mode === "friend" && (
           <div className="input-wrap reveal" style={{ marginTop: 8 }}>
-            <input className="input" value={opponent} placeholder="Dirección de Solana de tu amigo"
+            <input className="input" value={opponent} placeholder={tr("Dirección de Solana de tu amigo", "Your friend's Solana address")}
               onChange={(e) => setOpponent(e.target.value)} />
-            <button className="paste" onClick={() => paste(setOpponent)}>Pegar</button>
+            <button className="paste" onClick={() => paste(setOpponent)}>{tr("Pegar", "Paste")}</button>
           </div>
         )}
       </div>
 
       <div className="field">
-        <label>Tiempo para aceptar</label>
+        <label>{tr("Tiempo para aceptar", "Time to accept")}</label>
         <div className="chips left">
-          {ACCEPT_OPTS.map((o) => (
+          {ACCEPT_OPTS.filter((o) => !isPrice || o.s <= priceAtS).map((o) => (
             <button key={o.s} className={`chip ${acceptS === o.s ? "on" : ""}`} onClick={() => setAcceptS(o.s)}>{o.label}</button>
           ))}
         </div>
       </div>
 
-      <div className="field">
-        <label>Se decide antes de</label>
+      {!isPrice && <div className="field">
+        <label>{tr("Se decide antes de", "Decided within")}</label>
         <div className="chips left">
           {RESOLVE_OPTS.filter((o) => o.s > acceptS).map((o) => (
             <button key={o.s} className={`chip ${resolveS === o.s ? "on" : ""}`} onClick={() => setResolveS(o.s)}>{o.label}</button>
           ))}
         </div>
-        <p className="hint">Si para entonces no hay resultado, cada uno recupera su dinero.</p>
-      </div>
+        <p className="hint">{tr("Si para entonces no hay resultado, cada uno recupera su dinero.", "If there's no result by then, everyone gets their money back.")}</p>
+      </div>}
 
       <details className="adv">
-        <summary>Opciones avanzadas</summary>
-        <div className="field">
-          <label>Árbitro (opcional)</label>
+        <summary>{tr("Opciones avanzadas", "Advanced options")}</summary>
+        {!isPrice && <div className="field">
+          <label>{tr("Árbitro (opcional)", "Arbiter (optional)")}</label>
           <div className="input-wrap">
-            <input className="input" value={arbiter} placeholder="Decide si no os ponéis de acuerdo"
+            <input className="input" value={arbiter} placeholder={tr("Decide si no os ponéis de acuerdo", "Decides if you can't agree")}
               onChange={(e) => setArbiter(e.target.value)} />
-            <button className="paste" onClick={() => paste(setArbiter)}>Pegar</button>
+            <button className="paste" onClick={() => paste(setArbiter)}>{tr("Pegar", "Paste")}</button>
           </div>
-        </div>
+        </div>}
         <div className="field">
           <label>Token</label>
           <input className="input" value={mintStr} onChange={(e) => setMintStr(e.target.value.trim())} />
@@ -645,10 +788,10 @@ function CreateBet() {
       <div className="cta-bar">
         <div className="inner">
           <button data-busy={busy || undefined} className="btn" disabled={!!blocker || busy} onClick={submit}>
-            {busy ? "Confirma en tu wallet" : blocker || `Apostar ${fmt(stake!)} USDC`}
+            {busy ? CONFIRM : blocker || tr(`Apostar ${fmt(stake!)} USDC`, `Bet ${fmt(stake!)} USDC`)}
           </button>
-          {blocker === "Saldo insuficiente" && (
-            <p className="toast"><a target="_blank" rel="noreferrer" href="https://faucet.circle.com">Conseguir USDC de prueba</a></p>
+          {blocker === LOW_BALANCE && (
+            <p className="toast"><a target="_blank" rel="noreferrer" href="https://faucet.circle.com">{tr("Conseguir USDC de prueba", "Get test USDC")}</a></p>
           )}
           <Toast msg={msg} />
         </div>
@@ -662,7 +805,7 @@ function CreateBet() {
 function BetView({ address }: { address: string }) {
   const { connection } = useConnection();
   const { publicKey } = useWallet();
-  const { send, busy, msg } = useSend();
+  const { send, run, busy, msg } = useSend();
   const [bet, setBet] = useState<Bet | null | undefined>(undefined);
   const [loadError, setLoadError] = useState("");
   const [decimals, setDecimals] = useState(6);
@@ -696,8 +839,9 @@ function BetView({ address }: { address: string }) {
   }, [reload]);
 
   const { token } = useBalances(bet?.mint.toBase58() ?? DEFAULT_MINT, msg);
+  const livePrice = useLivePrice(bet?.condition ? toHex(bet.condition.feedId) : null);
 
-  if (loadError) return <div className="notice"><span className="dot" /><div>No se pudo conectar con devnet: {loadError}</div></div>;
+  if (loadError) return <div className="notice"><span className="dot" /><div>{tr("No se pudo conectar con devnet", "Couldn't connect to devnet")}: {loadError}</div></div>;
   if (bet === undefined)
     return (
       <div className="bet-head">
@@ -709,11 +853,11 @@ function BetView({ address }: { address: string }) {
   if (bet === null)
     return (
       <div className="bet-head">
-        <p className="desc">{settled ? "¡Apuesta liquidada!" : "Esta apuesta ya no existe"}</p>
-        <p className="muted">{settled ? "El dinero ya está en vuestras wallets." : "Puede que ya se haya pagado: al liquidar, la apuesta se cierra."}</p>
+        <p className="desc">{settled ? tr("¡Apuesta liquidada!", "Bet settled!") : tr("Esta apuesta ya no existe", "This bet no longer exists")}</p>
+        <p className="muted">{settled ? tr("El dinero ya está en vuestras wallets.", "The money is already in your wallets.") : tr("Puede que ya se haya pagado: al liquidar, la apuesta se cierra.", "It may already have been paid: settling closes the bet.")}</p>
         <Toast msg={msg} />
         <div className="spacer" />
-        <a className="btn ghost" href="#/">Volver al inicio</a>
+        <a className="btn ghost" href="#/">{tr("Volver al inicio", "Back to home")}</a>
       </div>
     );
 
@@ -722,17 +866,23 @@ function BetView({ address }: { address: string }) {
   const matched = bet.status !== BetStatus.Open;
   const isAcceptor = matched && me === bet.acceptor.toBase58();
   const isArbiter = !!bet.arbiter && me === bet.arbiter.toBase58();
-  const who = (k: PublicKey) => (k.toBase58() === me ? "Tú" : short(k));
+  const who = (k: PublicKey) => (k.toBase58() === me ? YOU : short(k));
   const t = now();
   const fmt = (v: bigint) => fmtAmount(v, decimals);
   const status = statusInfo(bet);
 
+  const cond = bet.condition;
+  const condSym = cond ? feedSymbol(cond.feedId) : "";
+  const condPrice = cond ? fmtUsd(scaled(cond.threshold, cond.expo)) : "";
+  const creatorSays = cond ? `${cond.above ? ">" : "<"} ${condPrice}` : tr("sí ocurre", "it happens");
+  const acceptorSays = cond ? `${cond.above ? "≤" : "≥"} ${condPrice}` : tr("no ocurre", "it doesn't");
+
   const outcomeLabel = (o: Outcome) =>
-    o === Outcome.CreatorWins ? `Gana ${who(bet.creator)} (sí ocurre)`
-      : o === Outcome.AcceptorWins ? `Gana ${matched ? who(bet.acceptor) : "el rival"} (no ocurre)`
-      : "Empate / anulada";
+    o === Outcome.CreatorWins ? `${winsLabel(who(bet.creator))} (${creatorSays})`
+      : o === Outcome.AcceptorWins ? `${winsLabel(matched ? who(bet.acceptor) : tr("el rival", "the opponent"))} (${acceptorSays})`
+      : tr("Empate / anulada", "Draw / void");
   const voteText = (o: Outcome | null) =>
-    o === null ? "Sin votar" : o === Outcome.CreatorWins ? "Vota: sí" : o === Outcome.AcceptorWins ? "Vota: no" : "Vota: empate";
+    o === null ? tr("Sin votar", "Not voted") : o === Outcome.CreatorWins ? tr("Vota: sí", "Votes: yes") : o === Outcome.AcceptorWins ? tr("Vota: no", "Votes: no") : tr("Vota: empate", "Votes: draw");
 
   const act = async (ixs: TransactionInstruction[], ok: string) => {
     const done = await send(ixs, ok);
@@ -746,7 +896,7 @@ function BetView({ address }: { address: string }) {
   const share = async () => {
     const url = window.location.href;
     try {
-      if (navigator.share) await navigator.share({ title: `Te apuesto ${fmt(bet.stake)} USDC: ${bet.description}`, url });
+      if (navigator.share) await navigator.share({ title: tr(`Te apuesto ${fmt(bet.stake)} USDC: ${bet.description}`, `I bet you ${fmt(bet.stake)} USDC: ${bet.description}`), url });
       else {
         await navigator.clipboard.writeText(url);
         setCopied(true);
@@ -759,8 +909,13 @@ function BetView({ address }: { address: string }) {
   const canAccept =
     !!publicKey && bet.status === BetStatus.Open && !isCreator && !isArbiter && t < bet.acceptDeadline &&
     (!bet.opponent || bet.opponent.toBase58() === me);
-  const canVote = (isCreator || isAcceptor) && bet.status === BetStatus.Matched && t <= bet.resolveDeadline;
-  const canArbitrate = isArbiter && bet.status === BetStatus.Matched && t <= bet.resolveDeadline;
+  const canVote = !cond && (isCreator || isAcceptor) && bet.status === BetStatus.Matched && t <= bet.resolveDeadline;
+  const canArbitrate = !cond && isArbiter && bet.status === BetStatus.Matched && t <= bet.resolveDeadline;
+  const windowEnd = cond ? cond.resolveAt + PRICE_WINDOW : 0;
+  const inWindow = !!cond && bet.status === BetStatus.Matched && t >= cond.resolveAt && t <= windowEnd;
+  const priceReady =
+    !!livePrice && !!cond && livePrice.publishTime >= cond.resolveAt && livePrice.publishTime <= windowEnd;
+  const refundable = t > bet.resolveDeadline || (!!cond && t > windowEnd);
   const myVote = isCreator ? bet.creatorVote : isAcceptor ? bet.acceptorVote : null;
   const lowBalance = token !== null && token < bet.stake;
   const iWon =
@@ -773,69 +928,77 @@ function BetView({ address }: { address: string }) {
         <p className="desc">{bet.description}</p>
         <div className="hero" style={{ padding: "6px 0 0" }}>
           <div className="big">{fmt(bet.stake * 2n)}<small>USDC</small></div>
-          <div className="sub">bote · {fmt(bet.stake)} USDC cada uno</div>
+          <div className="sub">{tr("bote", "pot")} · {fmt(bet.stake)} USDC {tr("cada uno", "each")}</div>
         </div>
       </div>
 
       <div className="versus">
         <div className={`side ${bet.outcome === Outcome.CreatorWins ? "win" : ""}`}>
-          <Avatar seed={bet.creator.toBase58()} label={isCreator ? "Tú" : initial(bet.creator.toBase58())} />
+          <Avatar seed={bet.creator.toBase58()} label={isCreator ? YOU : initial(bet.creator.toBase58())} />
           <strong>{who(bet.creator)}</strong>
-          <span className="vote">{matched ? voteText(bet.creatorVote) : "Dice que sí"}</span>
+          <span className="vote">{cond ? `${tr("Dice", "Says")} ${creatorSays}` : matched ? voteText(bet.creatorVote) : tr("Dice que sí", "Says yes")}</span>
         </div>
         <span className="vs">VS</span>
         <div className={`side ${bet.outcome === Outcome.AcceptorWins ? "win" : ""}`}>
           {matched ? (
             <>
-              <Avatar seed={bet.acceptor.toBase58()} label={isAcceptor ? "Tú" : initial(bet.acceptor.toBase58())} />
+              <Avatar seed={bet.acceptor.toBase58()} label={isAcceptor ? YOU : initial(bet.acceptor.toBase58())} />
               <strong>{who(bet.acceptor)}</strong>
-              <span className="vote">{voteText(bet.acceptorVote)}</span>
+              <span className="vote">{cond ? `${tr("Dice", "Says")} ${acceptorSays}` : voteText(bet.acceptorVote)}</span>
             </>
           ) : (
             <>
               <div className="avatar" style={{ background: "var(--surface-2)" }}>?</div>
-              <strong>{bet.opponent ? who(bet.opponent) : "Cualquiera"}</strong>
-              <span className="vote">Diría que no</span>
+              <strong>{bet.opponent ? who(bet.opponent) : tr("Cualquiera", "Anyone")}</strong>
+              <span className="vote">{cond ? `${tr("Diría", "Would say")} ${acceptorSays}` : tr("Diría que no", "Would say no")}</span>
             </>
           )}
         </div>
       </div>
 
       <div className="summary">
-        {bet.status === BetStatus.Open && <div className="line"><span>Aceptar antes de</span><strong>{fmtDate(bet.acceptDeadline)}</strong></div>}
-        <div className="line"><span>Se decide antes de</span><strong>{fmtDate(bet.resolveDeadline)}</strong></div>
-        {bet.arbiter && <div className="line"><span>Árbitro</span><strong>{who(bet.arbiter)}</strong></div>}
-        {bet.outcome !== null && <div className="line"><span>Resultado</span><strong className="win">{outcomeLabel(bet.outcome)}</strong></div>}
+        {bet.status === BetStatus.Open && <div className="line"><span>{tr("Aceptar antes de", "Accept before")}</span><strong>{fmtDate(bet.acceptDeadline)}</strong></div>}
+        {cond ? (
+          <>
+            <div className="line"><span>{tr("Decide", "Decided by")}</span><strong>{tr("Oráculo Pyth", "Pyth oracle")} · {condSym}/USD</strong></div>
+            <div className="line"><span>{tr("Se mira el precio", "Price checked at")}</span><strong>{fmtDate(cond.resolveAt)}</strong></div>
+            <div className="line"><span>{tr("Último precio de Pyth", "Latest Pyth price")}</span><strong>{livePrice === null ? "…" : fmtUsd(livePrice.price)}</strong></div>
+          </>
+        ) : (
+          <div className="line"><span>{tr("Se decide antes de", "Decided before")}</span><strong>{fmtDate(bet.resolveDeadline)}</strong></div>
+        )}
+        {bet.arbiter && <div className="line"><span>{tr("Árbitro", "Arbiter")}</span><strong>{who(bet.arbiter)}</strong></div>}
+        {bet.outcome !== null && <div className="line"><span>{tr("Resultado", "Result")}</span><strong className="win">{outcomeLabel(bet.outcome)}</strong></div>}
       </div>
 
       {bet.status === BetStatus.Open && (isCreator || !publicKey) && (
-        <button data-busy={busy || undefined} className="btn" onClick={share}>{copied ? "¡Enlace copiado!" : "Compartir con tu amigo"}</button>
+        <button data-busy={busy || undefined} className="btn" onClick={share}>{copied ? tr("¡Enlace copiado!", "Link copied!") : tr("Compartir con tu amigo", "Share with your friend")}</button>
       )}
 
       {canAccept && (
         <>
           <button data-busy={busy || undefined} className="btn" disabled={busy || lowBalance}
-            onClick={() => act([acceptBetIx(bet, publicKey!)], "¡Apuesta aceptada!")}>
-            {busy ? "Confirma en tu wallet" : lowBalance ? "Saldo insuficiente" : `Aceptar y apostar ${fmt(bet.stake)} USDC`}
+            onClick={() => act([acceptBetIx(bet, publicKey!)], tr("¡Apuesta aceptada!", "Bet accepted!"))}>
+            {busy ? CONFIRM : lowBalance ? LOW_BALANCE : tr(`Aceptar y apostar ${fmt(bet.stake)} USDC`, `Accept and bet ${fmt(bet.stake)} USDC`)}
           </button>
-          <p className="hint center">Apuestas a que <strong>no</strong> ocurre. Si aciertas te llevas {fmt(bet.stake * 2n)} USDC.</p>
+          <p className="hint center">{tr("Apuestas a que no ocurre. Si aciertas te llevas", "You bet it won't happen. If you're right you get")} {fmt(bet.stake * 2n)} USDC.</p>
         </>
       )}
 
       {isCreator && bet.status === BetStatus.Open && (
         <button data-busy={busy || undefined} className="btn danger" disabled={busy}
-          onClick={() => act([cancelBetIx(bet)], "Apuesta cancelada. Te hemos devuelto el dinero.")}>
-          Cancelar y recuperar {fmt(bet.stake)} USDC
+          onClick={() => act([cancelBetIx(bet)], tr("Apuesta cancelada. Te hemos devuelto el dinero.", "Bet cancelled. Your money is back."))}>
+          {tr("Cancelar y recuperar", "Cancel and get back")} {fmt(bet.stake)} USDC
         </button>
       )}
 
       {(canVote || canArbitrate) && (
         <>
           <div className="section-title">
-            {canArbitrate ? "Decide como árbitro" : "¿Qué ha pasado?"}
+            {canArbitrate ? tr("Decide como árbitro", "Decide as arbiter") : tr("¿Qué ha pasado?", "What happened?")}
             {canVote && myVote !== null && <span>{voteText(myVote)}</span>}
           </div>
-          {canVote && <p className="hint" style={{ marginTop: -4 }}>Si los dos votáis lo mismo, la apuesta se resuelve.</p>}
+          {canVote && <p className="hint" style={{ marginTop: -4 }}>{tr("Si los dos votáis lo mismo, la apuesta se resuelve.", "If you both vote the same, the bet is resolved.")}</p>}
           <div className="options">
             {[Outcome.CreatorWins, Outcome.AcceptorWins, Outcome.Draw].map((o) => (
               <button key={o} className={`option ${(choice ?? myVote) === o ? "on" : ""}`} onClick={() => setChoice(o)} disabled={busy}>
@@ -850,29 +1013,46 @@ function BetView({ address }: { address: string }) {
               choice !== null &&
               act(
                 [canArbitrate ? arbiterResolveIx(bet, publicKey!, choice) : submitResultIx(bet, publicKey!, choice)],
-                canArbitrate ? "Resultado decidido" : "Voto registrado",
+                canArbitrate ? tr("Resultado decidido", "Result decided") : tr("Voto registrado", "Vote recorded"),
               )
             }>
-            {busy ? "Confirma en tu wallet" : canArbitrate ? "Confirmar decisión" : "Confirmar voto"}
+            {busy ? CONFIRM : canArbitrate ? tr("Confirmar decisión", "Confirm decision") : tr("Confirmar voto", "Confirm vote")}
           </button>
+        </>
+      )}
+
+      {cond && bet.status === BetStatus.Matched && t < cond.resolveAt && (
+        <p className="hint center">
+          {tr(`A partir del ${fmtDate(cond.resolveAt)} vale el primer precio de ${condSym} que publique Pyth. Un bot la resuelve y la paga solo; también puedes hacerlo tú desde aquí.`,
+            `From ${fmtDate(cond.resolveAt)}, the first ${condSym} price Pyth publishes counts. A bot resolves and pays it automatically; you can also do it here.`)}
+        </p>
+      )}
+
+      {inWindow && (
+        <>
+          <button data-busy={busy || undefined} className="btn" disabled={busy || !publicKey || !priceReady}
+            onClick={() => act([resolveWithPushIx(bet)], tr("Resuelta con el precio de Pyth", "Resolved with Pyth's price"))}>
+            {busy ? CONFIRM : priceReady ? `${tr("Resolver con", "Resolve at")} ${fmtUsd(livePrice!.price)}` : tr("Esperando el siguiente precio de Pyth…", "Waiting for the next Pyth price…")}
+          </button>
+          <p className="hint center">{tr(`El primer precio registrado es definitivo. Si nadie resuelve antes del ${fmtDate(windowEnd)}, se devuelve el dinero.`, `The first recorded price is final. If nobody resolves before ${fmtDate(windowEnd)}, the money is returned.`)}</p>
         </>
       )}
 
       {publicKey && bet.status === BetStatus.Resolved && (
         <button data-busy={busy || undefined} className="btn" disabled={busy}
-          onClick={async () => setSettled(await act(settleIxs(bet, publicKey, false), "¡Pagado!"))}>
-          {busy ? "Confirma en tu wallet" : iWon ? `Cobrar ${fmt(bet.stake * 2n)} USDC` : "Liquidar apuesta"}
+          onClick={async () => setSettled(await act(settleIxs(bet, publicKey, false), tr("¡Pagado!", "Paid!")))}>
+          {busy ? CONFIRM : iWon ? tr(`Cobrar ${fmt(bet.stake * 2n)} USDC`, `Collect ${fmt(bet.stake * 2n)} USDC`) : tr("Liquidar apuesta", "Settle bet")}
         </button>
       )}
 
-      {publicKey && bet.status === BetStatus.Matched && t > bet.resolveDeadline && (
+      {publicKey && bet.status === BetStatus.Matched && refundable && (
         <button data-busy={busy || undefined} className="btn" disabled={busy}
-          onClick={async () => setSettled(await act(settleIxs(bet, publicKey, true), "Dinero devuelto a los dos"))}>
-          Recuperar mi dinero
+          onClick={async () => setSettled(await act(settleIxs(bet, publicKey, true), tr("Dinero devuelto a los dos", "Money returned to both")))}>
+          {tr("Recuperar mi dinero", "Get my money back")}
         </button>
       )}
 
-      {!publicKey && <p className="hint center">Conecta tu wallet para participar.</p>}
+      {!publicKey && <p className="hint center">{tr("Conecta tu wallet para participar.", "Connect your wallet to take part.")}</p>}
       <Toast msg={msg} />
     </>
   );

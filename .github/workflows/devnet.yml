@@ -1,5 +1,6 @@
-# Compila y prueba en cada push. En `main`, además despliega el programa en
-# devnet y publica la web en GitHub Pages.
+# Compila y prueba en cada push. En `main`, además publica la web en GitHub
+# Pages y despliega el programa en devnet (en un job aparte: la web se publica
+# aunque el despliegue esté esperando SOL).
 name: Devnet
 
 on:
@@ -9,7 +10,8 @@ on:
 
 concurrency:
   group: devnet-${{ github.ref }}
-  cancel-in-progress: false
+  # Un push nuevo sustituye al anterior (p. ej. uno atascado esperando SOL).
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -28,9 +30,8 @@ jobs:
       - run: cargo test
 
   program:
-    name: Compilar y desplegar el programa
+    name: Compilar el programa
     runs-on: ubuntu-latest
-    timeout-minutes: 75
     outputs:
       program_id: ${{ steps.keys.outputs.program_id }}
     steps:
@@ -73,14 +74,49 @@ jobs:
         with:
           key: sbf
 
+      - name: Cuenta de despliegue
+        run: |
+          ADDR=$(solana-keygen pubkey .keys/deployer.json)
+          echo "::notice::Cuenta de despliegue (envía aquí SOL de devnet si hace falta): $ADDR"
+          echo "### Cuenta de despliegue: \`$ADDR\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Program id: \`${{ steps.keys.outputs.program_id }}\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Compilar (SBF)
         run: cargo build-sbf --manifest-path programs/wager/Cargo.toml --sbf-out-dir target/deploy
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wager-so
+          path: target/deploy/wager.so
+
+  deploy:
+    name: Desplegar el programa en devnet
+    if: github.ref == 'refs/heads/main'
+    needs: program
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Restaurar claves de devnet
+        uses: actions/cache/restore@v4
+        with:
+          path: .keys
+          key: devnet-keys-${{ github.run_id }}
+          restore-keys: devnet-keys-
+
+      - name: Instalar Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wager-so
+          path: target/deploy
+
       - name: Desplegar en devnet
-        if: env.DEPLOY == 'true'
         run: |
           solana config set --url https://api.devnet.solana.com --keypair .keys/deployer.json
-          PROGRAM_ID=${{ steps.keys.outputs.program_id }}
+          PROGRAM_ID=${{ needs.program.outputs.program_id }}
           SO=target/deploy/wager.so
           SIZE=$(stat -c%s $SO)
 

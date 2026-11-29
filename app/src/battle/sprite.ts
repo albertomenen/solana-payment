@@ -129,7 +129,7 @@ function render(g: Grid, ghost: boolean) {
 /** Reduce cada canal a pocos niveles para el aspecto de paleta limitada. */
 const posterize = (v: number) => Math.round(Math.round((v / 255) * 5) * (255 / 5));
 
-export function logoGrid(px: ImageData, type: MonType): Grid {
+export function logoGrid(px: ImageData, type: MonType | null): Grid {
   const N = 32;
   const g = emptyGrid(N);
   const off = { x: (N - LOGO_PX) / 2, y: N - LOGO_PX - 2 }; // deja hueco arriba para el accesorio
@@ -146,13 +146,13 @@ export function logoGrid(px: ImageData, type: MonType): Grid {
   }
   const cx = (N - 1) / 2;
   // Patitas (las fantasma flotan).
-  if (type !== "fantasma") {
+  if (type && type !== "fantasma") {
     for (const x of [Math.round(cx - 5), Math.round(cx - 4), Math.round(cx + 4), Math.round(cx + 5)]) {
       g[N - 2][x] = "#2a2a30";
       g[N - 1][x] = "#2a2a30";
     }
   }
-  addAccessory(g, type, cx, off.y);
+  if (type) addAccessory(g, type, cx, off.y);
   const hue = dominantHue(px) ?? 260;
   addOutline(g, hsl(hue, 40, 12));
   return g;
@@ -234,4 +234,10 @@ export async function buildSprite(mint: string, type: MonType, image: string | u
   const px = await logoPixels(image);
   if (px && style === "logo") return { url: render(logoGrid(px, type), type === "fantasma"), fromLogo: true };
   return { url: monsterSprite(mint, type, px ? dominantHue(px) : null), fromLogo: false };
+}
+
+/** Retrato para la pantalla de selección: el logo pixelado, sin accesorios. */
+export async function buildPortrait(mint: string, image: string | undefined) {
+  const px = await logoPixels(image);
+  return px ? render(logoGrid(px, null), false) : monsterSprite(mint, "diamante");
 }

@@ -76,8 +76,16 @@ export function makeFighter(c: CoinData): Fighter {
     spc: 0.4 + 1.4 * forgotten,
   };
   const total = w.hp + w.atk + w.def + w.spd + w.spc;
-  const pts = (k: keyof typeof w) => Math.round((w[k] / total) * BUDGET);
-  const stats: Stats = { hp: pts("hp"), atk: pts("atk"), def: pts("def"), spd: pts("spd"), spc: pts("spc") };
+  // Reparto exacto del presupuesto (método del mayor resto): la suma siempre es BUDGET.
+  const keys = ["hp", "atk", "def", "spd", "spc"] as const;
+  const raw = keys.map((k) => (w[k] / total) * BUDGET);
+  const pts = raw.map(Math.floor);
+  let left = BUDGET - pts.reduce((s, v) => s + v, 0);
+  for (const i of raw.map((v, i) => i).sort((a, b) => (raw[b] % 1) - (raw[a] % 1))) {
+    if (left-- <= 0) break;
+    pts[i]++;
+  }
+  const stats: Stats = { hp: pts[0], atk: pts[1], def: pts[2], spd: pts[3], spc: pts[4] };
 
   const type: MonType =
     forgotten > 0.6 ? "fantasma"

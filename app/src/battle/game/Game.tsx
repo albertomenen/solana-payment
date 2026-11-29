@@ -1,8 +1,8 @@
 // "Memecoin Fighters": juego de lucha arcade con memecoins de Solana.
 // Pantallas: título → selección de luchadores → VS → combate → K.O. / ganador.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoinData, ROSTER, RosterEntry, fetchCoin, fetchRoster, searchCoins } from "../data";
-import { BattleEvent, Fighter, TYPE_INFO, hashSeed, makeFighter, maxHp, simulate } from "../engine";
+import { BattleEvent, Fighter, MonType, TYPE_INFO, hashSeed, makeFighter, maxHp, simulate } from "../engine";
 import { buildPortrait, buildSprite, monsterSprite } from "../sprite";
 import { LANG, setLang, tr } from "../../i18n";
 import { audio } from "./audio";
@@ -393,6 +393,48 @@ function Versus({ slots, onDone }: { slots: [Slot, Slot]; onDone: () => void }) 
 
 type Pop = { id: number; side: Side; text: string; kind: "dmg" | "crit" };
 type Banner = { id: number; text: string; tone: "gold" | "blue" | "pink" | "red" };
+/** Efectos efímeros dibujados sobre la arena. */
+type Fx =
+  | { id: number; kind: "proj"; from: Side; type: MonType; special: boolean; miss: boolean }
+  | { id: number; kind: "burst"; at: Side; type: MonType; big: boolean; parts: Particle[] }
+  | { id: number; kind: "whiff"; at: Side }
+  | { id: number; kind: "pillar"; at: Side; parts: Particle[] }
+  | { id: number; kind: "flash" };
+type FxIn = Fx extends infer T ? (T extends Fx ? Omit<T, "id"> : never) : never;
+type Particle = { x: number; y: number; s: number; c: string; d: number };
+
+/** Colores de los efectos de cada tipo. */
+const FX_COLORS: Record<MonType, string[]> = {
+  pump: ["#ff5d3a", "#ff9f1c", "#ffd166", "#fff3b0"],
+  ballena: ["#2f7dff", "#6cc4ff", "#bfe9ff", "#ffffff"],
+  diamante: ["#5ad1ff", "#e0fbff", "#a78bfa", "#ffffff"],
+  fantasma: ["#7c3aed", "#c084fc", "#f0abfc", "#e9d5ff"],
+};
+
+/** Partículas que salen disparadas en todas direcciones. */
+function particles(n: number, colors: string[], spread: number, up = false): Particle[] {
+  return Array.from({ length: n }, () => {
+    const a = up ? -Math.PI / 2 + (Math.random() - 0.5) * 0.9 : Math.random() * Math.PI * 2;
+    const d = spread * (0.45 + Math.random() * 0.75);
+    return {
+      x: Math.cos(a) * d,
+      y: Math.sin(a) * d,
+      s: 4 + Math.round(Math.random() * 6),
+      c: colors[Math.floor(Math.random() * colors.length)],
+      d: Math.round(Math.random() * 90),
+    };
+  });
+}
+
+/** Chispas de ambiente y confeti (fijos para no regenerarlos en cada render). */
+const EMBERS = Array.from({ length: 14 }, (_, i) => ({ left: (i * 37) % 100, delay: (i * 0.73) % 6, dur: 5 + (i % 4) }));
+const CONFETTI = Array.from({ length: 36 }, (_, i) => ({
+  left: (i * 29) % 100,
+  delay: (i * 0.17) % 2.4,
+  dur: 2.2 + (i % 5) * 0.35,
+  c: ["#ffd23f", "#ff4757", "#3d9bff", "#7cf29b", "#ff9be8", "#ffffff"][i % 6],
+  r: (i * 47) % 360,
+}));
 
 function Fight({ f, sprites, seed, onRematch, onSelect }: {
   f: [Fighter, Fighter]; sprites: [string, string]; seed: number; onRematch: () => void; onSelect: () => void;
@@ -403,22 +445,39 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
   const [lag, setLag] = useState<[number, number]>(max);
   const [timer, setTimer] = useState(99);
   const [step, setStep] = useState(-1);
-  const [act, setAct] = useState<{ atk?: Side; hit?: Side; key: number }>({ key: 0 });
+  const [act, setAct] = useState<{ atk?: Side; hit?: Side; dodge?: Side; charge?: Side; key: number }>({ key: 0 });
   const [pops, setPops] = useState<Pop[]>([]);
+  const [fx, setFx] = useState<Fx[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [callout, setCallout] = useState<{ side: Side; text: string; key: number } | null>(null);
+  const [superCut, setSuperCut] = useState<{ side: Side; move: string; key: number } | null>(null);
+  const [combo, setCombo] = useState<{ side: Side; n: number; key: number } | null>(null);
   const [log, setLog] = useState(tr(`¡${f[0].coin.symbol} desafía a ${f[1].coin.symbol}!`, `${f[0].coin.symbol} challenges ${f[1].coin.symbol}!`));
   const [phase, setPhase] = useState<"intro" | "fight" | "ko" | "win">("intro");
   const [fast, setFast] = useState(false);
   const shakeRef = useRef<HTMLDivElement>(null);
+  const arenaRef = useRef<HTMLDivElement>(null);
   const idRef = useRef(0);
+  const comboRef = useRef<{ side: Side | null; n: number }>({ side: null, n: 0 });
+  const timers = useRef<number[]>([]);
 
-  const shake = () => {
-    shakeRef.current?.classList.remove("shake");
-    void shakeRef.current?.offsetWidth;
-    shakeRef.current?.classList.add("shake");
+  /** setTimeout que se cancela al salir de la pelea. */
+  const later = useCallback((fn: () => void, ms: number) => {
+    timers.current.push(window.setTimeout(fn, ms));
+  }, []);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  /** Reinicia una animación CSS de un solo uso sobre un elemento. */
+  const retrigger = (el: HTMLElement | null, cls: string) => {
+    if (!el) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
   };
+  const shake = () => retrigger(shakeRef.current, "shake");
+  const punch = (big: boolean) => retrigger(arenaRef.current, big ? "zoom" : "punch");
   const showBanner = (text: string, tone: Banner["tone"]) => setBanner({ id: ++idRef.current, text, tone });
+  const addFx = (e: FxIn) => setFx((list) => [...list.slice(-10), { ...e, id: ++idRef.current } as Fx]);
 
   // "ROUND 1" → "FIGHT!"
   useEffect(() => {
@@ -429,57 +488,112 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, []);
 
+  // Tiempos (más cortos a ×2).
+  const k = fast ? 0.55 : 1;
+  const SUPER_MS = Math.round(820 * k);
+  const TRAVEL_MS = Math.round(300 * k);
+
   // Reproducción de los eventos del combate.
   useEffect(() => {
     if (phase !== "fight") return;
     if (step + 1 >= events.length) return;
-    const pace = fast ? 520 : 1050;
+    const prev = events[step];
+    const prevSpecial = prev && (prev.kind === "attack" || prev.kind === "miss") && prev.special;
+    const pace = Math.round(1150 * k) + (prevSpecial ? SUPER_MS : 0);
     const t = setTimeout(() => {
       const e = events[step + 1];
+      const key = step + 1;
       setStep(step + 1);
       setTimer((x) => Math.max(1, x - 3 - Math.floor(Math.random() * 3)));
       const name = (s: Side) => f[s].coin.symbol;
-      if (e.kind === "attack") {
-        const def = (1 - e.by) as Side;
-        setAct({ atk: e.by, key: step });
-        setCallout({ side: e.by, text: e.move.toUpperCase(), key: step });
-        setLog(tr(`${name(e.by)} usa ${e.move}`, `${name(e.by)} uses ${e.move}`));
-        setTimeout(() => {
-          setAct({ hit: def, key: step });
-          setHp(e.hp);
-          setTimeout(() => setLag(e.hp), 450);
-          setPops((p) => [...p.slice(-4), { id: ++idRef.current, side: def, text: `-${e.damage}`, kind: e.crit ? "crit" : "dmg" }]);
-          audio.sfx(e.crit ? "crit" : "hit");
-          if (e.crit) { showBanner(tr("¡CRÍTICO!", "CRITICAL!"), "gold"); shake(); buzz(50); }
-          else if (e.effective) { showBanner(tr("¡SÚPER EFICAZ!", "SUPER EFFECTIVE!"), "blue"); shake(); buzz(30); }
-          else buzz(12);
-        }, fast ? 160 : 280);
-      } else if (e.kind === "miss") {
-        setAct({ atk: e.by, key: step });
-        setCallout({ side: e.by, text: e.move.toUpperCase(), key: step });
-        setLog(tr(`${name(e.by)} usa ${e.move}… ¡y falla!`, `${name(e.by)} uses ${e.move}… and misses!`));
-        setTimeout(() => { showBanner(tr("¡FALLO!", "MISS!"), "blue"); audio.sfx("miss"); }, 250);
+
+      if (e.kind === "attack" || e.kind === "miss") {
+        const by = e.by;
+        const def = (1 - by) as Side;
+        const type = f[by].type;
+        const lead = e.special ? SUPER_MS : 0;
+
+        // 1) Especial: "cut-in" de súper ataque y carga de energía.
+        if (e.special) {
+          setSuperCut({ side: by, move: e.move, key });
+          setAct({ charge: by, key });
+          audio.sfx("super");
+          buzz(25);
+        } else {
+          setAct({ charge: by, key });
+        }
+        setCallout({ side: by, text: e.move.toUpperCase(), key });
+
+        // 2) Embestida + proyectil del tipo.
+        later(() => {
+          setSuperCut(null);
+          setAct({ atk: by, key });
+          addFx({ kind: "proj", from: by, type, special: e.special, miss: e.kind === "miss" });
+          audio.sfx("whoosh");
+        }, lead + Math.round(140 * k));
+
+        if (e.kind === "attack") {
+          setLog(tr(`${name(by)} usa ${e.move}`, `${name(by)} uses ${e.move}`));
+          // 3) Impacto.
+          later(() => {
+            const big = e.crit || e.special;
+            setAct({ hit: def, key });
+            setHp(e.hp);
+            later(() => setLag(e.hp), 450);
+            addFx({ kind: "burst", at: def, type, big, parts: particles(big ? 22 : 12, FX_COLORS[type], big ? 120 : 75) });
+            setPops((p) => [...p.slice(-4), { id: ++idRef.current, side: def, text: `-${e.damage}`, kind: e.crit ? "crit" : "dmg" }]);
+            audio.sfx(e.crit ? "crit" : "hit");
+            punch(big);
+            // Combo: golpes seguidos del mismo luchador.
+            const c = comboRef.current;
+            c.n = c.side === by ? c.n + 1 : 1;
+            c.side = by;
+            if (c.n >= 2) setCombo({ side: by, n: c.n, key });
+            if (e.crit) { addFx({ kind: "flash" }); showBanner(tr("¡CRÍTICO!", "CRITICAL!"), "gold"); shake(); buzz(50); }
+            else if (e.effective) { showBanner(tr("¡SÚPER EFICAZ!", "SUPER EFFECTIVE!"), "blue"); shake(); buzz(30); }
+            else if (e.special) { shake(); buzz(25); }
+            else buzz(12);
+          }, lead + Math.round(140 * k) + TRAVEL_MS);
+        } else {
+          setLog(tr(`${name(by)} usa ${e.move}… ¡y falla!`, `${name(by)} uses ${e.move}… and misses!`));
+          // 3) Esquiva.
+          later(() => {
+            setAct({ dodge: def, key });
+            addFx({ kind: "whiff", at: def });
+            comboRef.current = { side: null, n: 0 };
+            showBanner(tr("¡ESQUIVA!", "DODGE!"), "blue");
+            audio.sfx("miss");
+          }, lead + Math.round(140 * k) + Math.round(TRAVEL_MS * 0.6));
+        }
       } else if (e.kind === "revive") {
-        setHp(e.hp); setLag(e.hp);
+        setAct({ key });
+        addFx({ kind: "pillar", at: e.by, parts: particles(18, FX_COLORS.fantasma, 150, true) });
+        later(() => { setHp(e.hp); setLag(e.hp); }, 300);
         setLog(tr(`¡${name(e.by)} resucita desde el olvido!`, `${name(e.by)} rises from oblivion!`));
         showBanner(tr("¡REMONTADA!", "COMEBACK!"), "pink");
+        comboRef.current = { side: null, n: 0 };
         audio.sfx("revive");
         shake(); buzz([30, 50, 30]);
       } else if (e.kind === "end") {
+        const loser = (1 - e.winner) as Side;
         setPhase("ko");
+        addFx({ kind: "flash" });
+        addFx({ kind: "burst", at: loser, type: f[e.winner].type, big: true, parts: particles(30, FX_COLORS[f[e.winner].type], 170) });
+        retrigger(arenaRef.current, `ko-cam${loser}`);
         showBanner("K.O.", "red");
         audio.stop();
         audio.sfx("ko");
         shake(); buzz([60, 80, 120]);
         setLog(tr(`¡${name(e.winner)} gana!`, `${name(e.winner)} wins!`));
-        setTimeout(() => {
+        later(() => {
           setPhase("win");
           audio.sfx("win");
-          setTimeout(() => audio.play("menu"), 1400);
-        }, 1900);
+          later(() => audio.play("menu"), 1400);
+        }, 2100);
       }
     }, step < 0 ? 200 : pace);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, step, events, fast, f]);
 
   const end = events[events.length - 1] as Extract<BattleEvent, { kind: "end" }>;
@@ -499,36 +613,51 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
     </div>
   );
 
+  const partStyle = (p: Particle) =>
+    ({ "--x": `${p.x}px`, "--y": `${p.y}px`, width: p.s, height: p.s, background: p.c, animationDelay: `${p.d}ms` }) as CSSProperties;
+
   return (
-    <div className="fight" ref={shakeRef}>
+    <div className="fight" ref={shakeRef} style={{ "--k": k } as CSSProperties}>
       <div className="hud">
         {bar(0)}
-        <div className="timer">{timer}</div>
+        <div className={`timer ${timer <= 20 ? "hurry" : ""}`}>{timer}</div>
         {bar(1)}
       </div>
 
-      <div className="arena">
+      <div className="arena" ref={arenaRef}>
         <div className="sky" />
         <div className="city" />
         <div className="floor" />
+        <div className="embers">
+          {EMBERS.map((m, i) => (
+            <i key={i} style={{ left: `${m.left}%`, animationDelay: `${m.delay}s`, animationDuration: `${m.dur}s` }} />
+          ))}
+        </div>
+
         {([0, 1] as Side[]).map((s) => {
           const ko = phase !== "intro" && phase !== "fight" && winner !== s;
+          const low = !ko && hp[s] / max[s] < 0.3;
           return (
-            <div key={s} className={`fighter f${s}`}>
+            <div key={s} className={`fighter f${s} ${phase === "intro" ? "enter" : ""}`}>
               <div className="shadow" />
-              <img
-                key={`${s}-${act.key}`}
-                className={[
-                  "px sprite",
-                  act.atk === s ? `dash${s}` : "",
-                  act.hit === s ? "hit" : "",
-                  ko ? "ko" : "",
-                  phase === "win" && winner === s ? "victory" : "",
-                  act.atk !== s && act.hit !== s && !ko ? "idle" : "",
-                ].join(" ")}
-                src={sprites[s]}
-                alt=""
-              />
+              {(act.charge === s || act.atk === s) && <div key={`au${act.key}`} className={`aura t-${f[s].type}`} />}
+              <div className={`body ${low ? "low" : ""}`}>
+                <img
+                  key={`${s}-${act.key}`}
+                  className={[
+                    "px sprite",
+                    act.charge === s ? "charge" : "",
+                    act.atk === s ? `dash${s}` : "",
+                    act.hit === s ? "hit" : "",
+                    act.dodge === s ? `dodge${s}` : "",
+                    ko ? "ko" : "",
+                    phase === "win" && winner === s ? "victory" : "",
+                    act.atk !== s && act.hit !== s && act.dodge !== s && act.charge !== s && !ko ? "idle" : "",
+                  ].join(" ")}
+                  src={sprites[s]}
+                  alt=""
+                />
+              </div>
               {act.hit === s && <div className="spark" key={`sp${act.key}`} />}
               {pops.filter((p) => p.side === s).map((p) => (
                 <div key={p.id} className={`pop ${p.kind}`}>{p.text}</div>
@@ -536,6 +665,45 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
             </div>
           );
         })}
+
+        {fx.map((e) => {
+          if (e.kind === "proj")
+            return (
+              <div key={e.id} className={`proj from${e.from} ${e.special ? "big" : ""} ${e.miss ? "miss" : ""}`}>
+                <div className={`shot t-${e.type}`}><i /><i /><i /></div>
+              </div>
+            );
+          if (e.kind === "burst")
+            return (
+              <div key={e.id} className={`burst at${e.at} ${e.big ? "big" : ""}`}>
+                <div className={`ring t-${e.type}`} />
+                {e.parts.map((p, i) => <i key={i} style={partStyle(p)} />)}
+              </div>
+            );
+          if (e.kind === "whiff")
+            return <div key={e.id} className={`whiff at${e.at}`}><i /><i /><i /></div>;
+          if (e.kind === "pillar")
+            return (
+              <div key={e.id} className={`pillar at${e.at}`}>
+                <div className="beam" />
+                {e.parts.map((p, i) => <i key={i} style={partStyle(p)} />)}
+              </div>
+            );
+          return <div key={e.id} className="flash" />;
+        })}
+
+        {superCut && (
+          <div key={superCut.key} className={`super c${superCut.side}`}>
+            <div className="super-band">
+              <img className="px super-face" src={sprites[superCut.side]} alt="" />
+              <div className="super-text">
+                <b>SUPER!</b>
+                <span>{superCut.move.toUpperCase()}</span>
+              </div>
+            </div>
+          </div>
+        )}
+        {combo && <div key={combo.key} className={`combo c${combo.side}`}><b>{combo.n}</b> HITS!</div>}
         {callout && <div key={callout.key} className={`callout c${callout.side}`}>{callout.text}</div>}
         {banner && <div key={banner.id} className={`banner ${banner.tone}`}>{banner.text}</div>}
       </div>
@@ -548,6 +716,11 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
       {phase === "win" && (
         <div className="winner">
           <div className="rays" />
+          <div className="confetti">
+            {CONFETTI.map((c, i) => (
+              <i key={i} style={{ left: `${c.left}%`, background: c.c, animationDelay: `${c.delay}s`, animationDuration: `${c.dur}s`, transform: `rotate(${c.r}deg)` }} />
+            ))}
+          </div>
           <div className="win-label">{perfect ? tr("¡PERFECTO!", "PERFECT!") : tr("¡VICTORIA!", "VICTORY!")}</div>
           <img className="px win-sprite" src={sprites[winner]} alt="" />
           <div className="win-name">{tr(`¡${f[winner].coin.symbol} GANA!`, `${f[winner].coin.symbol} WINS!`)}</div>

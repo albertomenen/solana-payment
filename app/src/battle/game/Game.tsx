@@ -5,12 +5,14 @@ import { CoinData, ROSTER, RosterEntry, fetchCoin, fetchRoster, searchCoins } fr
 import { BattleEvent, Fighter, TYPE_INFO, hashSeed, makeFighter, maxHp, simulate } from "../engine";
 import { buildPortrait, buildSprite, monsterSprite } from "../sprite";
 import { LANG, setLang, tr } from "../../i18n";
+import { audio } from "./audio";
 
 type Screen = "title" | "select" | "vs" | "fight";
 type Side = 0 | 1;
 
 interface Slot {
   status: "empty" | "loading" | "ready" | "error";
+  error?: string;
   mint?: string;
   symbol?: string;
   fighter?: Fighter;
@@ -21,6 +23,13 @@ const P_LABEL = ["P1", "P2"] as const;
 
 const fmtUsd = (v: number) =>
   v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(0)}K` : v > 0 ? `$${v.toFixed(0)}` : "—";
+
+/** ¿Parece una dirección de Solana (base58, 32–44 caracteres)? */
+const isSolAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s.trim());
+
+/** Luchadores precargados desde el enlace (?p1=…&p2=…). */
+const params = new URLSearchParams(window.location.search);
+const PRELOAD = [params.get("p1"), params.get("p2")].map((m) => (m && isSolAddress(m) ? m.trim() : null));
 
 /** Vibración corta en Android (los iPhone la ignoran). */
 const buzz = (p: number | number[]) => navigator.vibrate?.(p);
@@ -52,6 +61,7 @@ export function Game() {
   const pick = useCallback(
     async (mint: string, symbol?: string, side: Side = active) => {
       buzz(10);
+      audio.sfx("blip");
       setSlots((s) => (side === 0 ? [{ status: "loading", mint, symbol }, s[1]] : [s[0], { status: "loading", mint, symbol }]));
       const other = (1 - side) as Side;
       setActive(other);
@@ -63,9 +73,9 @@ export function Game() {
           const slot: Slot = { status: "ready", mint, symbol: coin.symbol, fighter, sprite: url };
           return side === 0 ? [slot, s[1]] : [s[0], slot];
         });
-      } catch {
+      } catch (e) {
         setSlots((s) => {
-          const slot: Slot = { status: "error", mint, symbol };
+          const slot: Slot = { status: "error", mint, symbol, error: (e as Error).message };
           return side === 0 ? [slot, s[1]] : [s[0], slot];
         });
         setActive(side);
@@ -77,19 +87,31 @@ export function Game() {
   const ready = slots[0].status === "ready" && slots[1].status === "ready";
   const startFight = () => {
     buzz([20, 40, 20]);
+    audio.sfx("fight");
     setSeed(hashSeed(slots[0].mint!, slots[1].mint!, String(Date.now())));
     setScreen("vs");
   };
 
   return (
     <div className={`mf screen-${screen}`}>
-      {screen === "title" && <Title roster={roster} onStart={() => { buzz(15); setScreen("select"); }} />}
+      {screen === "title" && <Title roster={roster} onStart={() => {
+        buzz(15);
+        audio.unlock();
+        audio.play("menu");
+        audio.sfx("blip");
+        setScreen("select");
+        PRELOAD.forEach((m, i) => m && pick(m, undefined, i as Side));
+      }} />}
       {screen === "select" && (
         <Select
           roster={roster}
           slots={slots}
           active={active}
-          setActive={setActive}
+          setActive={(side: Side) => {
+            // Con los dos elegidos, tocar una ficha la vacía para poner otra memecoin.
+            if (ready) setSlots((s) => (side === 0 ? [EMPTY, s[1]] : [s[0], EMPTY]));
+            setActive(side);
+          }}
           pick={pick}
           ready={ready}
           onFight={startFight}
@@ -104,9 +126,10 @@ export function Game() {
           sprites={[slots[0].sprite!, slots[1].sprite!]}
           seed={seed}
           onRematch={() => { setSeed(hashSeed(String(seed), String(Date.now()))); setScreen("vs"); }}
-          onSelect={() => { setSlots([EMPTY, EMPTY]); setActive(0); setScreen("select"); }}
+          onSelect={() => { setSlots([EMPTY, EMPTY]); setActive(0); setScreen("select"); audio.play("menu"); }}
         />
       )}
+      <MuteButton />
       {searchOpen && (
         <SearchSheet
           side={active}
@@ -174,10 +197,84 @@ function PlayerCard({ slot, side, active, onTap }: { slot: Slot; side: Side; act
       ) : slot.status === "loading" ? (
         <div className="pempty"><div className="spinner" />{slot.symbol ?? "…"}</div>
       ) : slot.status === "error" ? (
-        <div className="pempty err">{tr("No se pudo cargar", "Couldn't load")} {slot.symbol}</div>
+        <div className="pempty err">
+          {tr("No se pudo cargar", "Couldn't load")} {slot.symbol ?? `${slot.mint?.slice(0, 4)}…`}
+          <small>{slot.error}</small>
+        </div>
       ) : (
         <div className="pempty">{active ? tr("ELIGE", "CHOOSE") : "?"}</div>
       )}
+    </button>
+  );
+}
+
+/** Campo principal: pegar la dirección de Solana de tu memecoin. */
+function AddressBar({ side, onLoad }: { side: Side; onLoad: (mint: string) => void }) {
+  const [v, setV] = useState("");
+  const [err, setErr] = useState("");
+  const submit = () => {
+    const m = v.trim();
+    if (!isSolAddress(m)) return setErr(tr("Eso no parece una dirección de token de Solana", "That doesn't look like a Solana token address"));
+    setErr("");
+    setV("");
+    onLoad(m);
+  };
+  const paste = async () => {
+    try {
+      setV((await navigator.clipboard.readText()).trim());
+    } catch {
+      /* sin permiso */
+    }
+  };
+  return (
+    <div className={`addr-bar p${side + 1}`}>
+      <label>
+        <span className="ptag-inline">{P_LABEL[side]}</span>
+        {tr("Pega la dirección de tu memecoin", "Paste your memecoin's address")}
+      </label>
+      <div className="addr-row">
+        <input value={v} onChange={(e) => { setV(e.target.value); setErr(""); }} onKeyDown={(e) => e.key === "Enter" && submit()}
+          placeholder={tr("Dirección del token en Solana", "Solana token address")} spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+        {v ? <button className="addr-go" onClick={submit}>{tr("CARGAR", "LOAD")}</button>
+          : <button className="addr-go ghost" onClick={paste}>{tr("PEGAR", "PASTE")}</button>}
+      </div>
+      {err && <div className="addr-err">{err}</div>}
+    </div>
+  );
+}
+
+/** Enlace para retar a un amigo: abre el juego con tu memecoin ya cargada como P1. */
+function ChallengeLink({ slot }: { slot: Slot }) {
+  const [copied, setCopied] = useState(false);
+  const share = async () => {
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.searchParams.set("p1", slot.mint!);
+    if (LANG === "en") url.searchParams.set("lang", "en");
+    const text = tr(`¡${slot.symbol} te reta! Pon tu memecoin y lucha:`, `${slot.symbol} challenges you! Bring your memecoin and fight:`);
+    try {
+      if (navigator.share) await navigator.share({ title: "Memecoin Fighters", text, url: url.toString() });
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        setCopied(true);
+      }
+    } catch {
+      /* cancelado */
+    }
+  };
+  return (
+    <button className="challenge" onClick={share}>
+      🔗 {copied ? tr("¡ENLACE COPIADO!", "LINK COPIED!") : tr(`RETA A UN AMIGO CON ${slot.symbol}`, `CHALLENGE A FRIEND WITH ${slot.symbol}`)}
+    </button>
+  );
+}
+
+function MuteButton() {
+  const [muted, setMuted] = useState(audio.muted);
+  return (
+    <button className="mute" aria-label={muted ? tr("Activar sonido", "Unmute") : tr("Silenciar", "Mute")}
+      onClick={() => { audio.unlock(); audio.setMuted(!muted); setMuted(!muted); }}>
+      {muted ? "🔇" : "🔊"}
     </button>
   );
 }
@@ -207,10 +304,18 @@ function Select(props: {
         <div className="vs-col">VS</div>
         <PlayerCard slot={slots[1]} side={1} active={active === 1} onTap={() => setActive(1)} />
       </div>
-      <div className="turn">
-        <span className={`dot p${active + 1}`} />
-        {active === 0 ? tr("Jugador 1, elige", "Player 1, pick") : tr("Jugador 2, elige", "Player 2, pick")}
-      </div>
+      {ready ? (
+        <div className="change-hint">{tr("Toca P1 o P2 para cambiar de luchador", "Tap P1 or P2 to change a fighter")}</div>
+      ) : (
+        <>
+          <AddressBar side={active} onLoad={(m) => pick(m)} />
+          {slots[0].status === "ready" && <ChallengeLink slot={slots[0]} />}
+          <div className="turn">
+            <span className={`dot p${active + 1}`} />
+            {active === 0 ? tr("…o elige un luchador para P1", "…or pick a fighter for P1") : tr("…o elige un luchador para P2", "…or pick a fighter for P2")}
+          </div>
+        </>
+      )}
       <div className="grid">
         {roster.map((r) => {
           const p1 = slots[0].mint === r.mint, p2 = slots[1].mint === r.mint;
@@ -317,8 +422,9 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
 
   // "ROUND 1" → "FIGHT!"
   useEffect(() => {
+    audio.play("battle");
     showBanner(tr("RONDA 1", "ROUND 1"), "gold");
-    const t1 = setTimeout(() => { showBanner(tr("¡LUCHA!", "FIGHT!"), "red"); buzz(40); }, 1000);
+    const t1 = setTimeout(() => { showBanner(tr("¡LUCHA!", "FIGHT!"), "red"); buzz(40); audio.sfx("fight"); }, 1000);
     const t2 = setTimeout(() => setPhase("fight"), 1700);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, []);
@@ -343,6 +449,7 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
           setHp(e.hp);
           setTimeout(() => setLag(e.hp), 450);
           setPops((p) => [...p.slice(-4), { id: ++idRef.current, side: def, text: `-${e.damage}`, kind: e.crit ? "crit" : "dmg" }]);
+          audio.sfx(e.crit ? "crit" : "hit");
           if (e.crit) { showBanner(tr("¡CRÍTICO!", "CRITICAL!"), "gold"); shake(); buzz(50); }
           else if (e.effective) { showBanner(tr("¡SÚPER EFICAZ!", "SUPER EFFECTIVE!"), "blue"); shake(); buzz(30); }
           else buzz(12);
@@ -351,18 +458,25 @@ function Fight({ f, sprites, seed, onRematch, onSelect }: {
         setAct({ atk: e.by, key: step });
         setCallout({ side: e.by, text: e.move.toUpperCase(), key: step });
         setLog(tr(`${name(e.by)} usa ${e.move}… ¡y falla!`, `${name(e.by)} uses ${e.move}… and misses!`));
-        setTimeout(() => showBanner(tr("¡FALLO!", "MISS!"), "blue"), 250);
+        setTimeout(() => { showBanner(tr("¡FALLO!", "MISS!"), "blue"); audio.sfx("miss"); }, 250);
       } else if (e.kind === "revive") {
         setHp(e.hp); setLag(e.hp);
         setLog(tr(`¡${name(e.by)} resucita desde el olvido!`, `${name(e.by)} rises from oblivion!`));
         showBanner(tr("¡REMONTADA!", "COMEBACK!"), "pink");
+        audio.sfx("revive");
         shake(); buzz([30, 50, 30]);
       } else if (e.kind === "end") {
         setPhase("ko");
         showBanner("K.O.", "red");
+        audio.stop();
+        audio.sfx("ko");
         shake(); buzz([60, 80, 120]);
         setLog(tr(`¡${name(e.winner)} gana!`, `${name(e.winner)} wins!`));
-        setTimeout(() => setPhase("win"), 1900);
+        setTimeout(() => {
+          setPhase("win");
+          audio.sfx("win");
+          setTimeout(() => audio.play("menu"), 1400);
+        }, 1900);
       }
     }, step < 0 ? 200 : pace);
     return () => clearTimeout(t);
